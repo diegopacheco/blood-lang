@@ -1,0 +1,50 @@
+namespace simd_search
+
+const SIZE: u64 = 67_108_864
+
+pub fn find_scalar(data: [u8], needle: u8) -> Option<u64> {
+    for i in 0..data.len() { if data[i] == needle { return .Some(i) } }
+    .None
+}
+
+pub fn find_simd(data: [u8], needle: u8) -> Option<u64> {
+    let wanted = std.simd.u8x16.splat(needle)
+    let pos: u64 = 0
+    while pos + 16 <= data.len() {
+        if (std.simd.u8x16.load(data, pos) == wanted).any() { break }
+        pos += 16
+    }
+    while pos < data.len() {
+        if data[pos] == needle { return .Some(pos) }
+        pos += 1
+    }
+    .None
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let data = Vec.filled<u8>(SIZE, 'a')
+    data[SIZE - 1] = 'z'
+    let t0 = std.sys.Clock.now()
+    let scalar = find_scalar(data, 'z') ?? 0
+    let t1 = std.sys.Clock.now()
+    let simd = find_simd(data, 'z') ?? 0
+    let t2 = std.sys.Clock.now()
+    std.sys.Stdio.write_out("searched ${SIZE / 1_048_576} MiB for one byte\n")?
+    std.sys.Stdio.write_out("one byte at a time: index $scalar in ${(t1 - t0) / 1000} us\n")?
+    std.sys.Stdio.write_out("16 bytes at a time: index $simd in ${(t2 - t1) / 1000} us\n")?
+}
+
+test "SIMD and scalar agree at every position and length" {
+    for len in 0..50 {
+        for at in 0..=len {
+            let data = Vec.filled<u8>(len, 'a')
+            if at < len { data[at] = 'z' }
+            assert find_simd(data, 'z') == find_scalar(data, 'z')
+        }
+    }
+}
+
+test "the first match wins" {
+    let data = std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaz--z")
+    assert find_simd(data, 'z') == .Some(20)
+}

@@ -1,0 +1,49 @@
+namespace refinement_types
+
+pub type Month = u8 where self >= 1 && self <= 12
+pub type Percent = u64 where self <= 100
+
+pub fn quarter(month: Month) -> str {
+    match month {
+        1 | 2 | 3 => "Q1"
+        4 | 5 | 6 => "Q2"
+        7 | 8 | 9 => "Q3"
+        10 | 11 | 12 => "Q4"
+    }
+}
+
+pub fn discounted(cents: u64, off: Percent) -> u64
+    requires cents <= 1_000_000_000
+    ensures { result => result <= cents } {
+    cents - cents * off / 100
+}
+
+pub fn describe(raw: u8) -> str {
+    match Month.check(raw) {
+        .Some(month) => "month $raw is in ${quarter(month)}"
+        .None => "month $raw is not a month"
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let months: Vec<u8> = [0, 1, 5, 12, 13]
+    for month in months { std.sys.Stdio.write_out("${describe(month)}\n")? }
+    std.sys.Stdio.write_out("10000 cents with 25 percent off: ${discounted(10000, 25)}\n")?
+    let checked = if Percent.check(101) is .Some(_) { "accepted" } else { "refused" }
+    std.sys.Stdio.write_out("101 percent: $checked\n")?
+}
+
+test "every quarter starts on its first month" {
+    assert quarter(1) == "Q1" && quarter(4) == "Q2" && quarter(7) == "Q3" && quarter(10) == "Q4"
+}
+
+test "values outside the range are refused at runtime" {
+    assert Month.check(0) is .None
+    assert Month.check(13) is .None
+    assert Percent.check(101) is .None
+}
+
+test "a discount never raises the price" {
+    assert discounted(200, 0) == 200
+    assert discounted(200, 100) == 0
+}

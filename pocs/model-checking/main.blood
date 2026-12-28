@@ -1,0 +1,104 @@
+namespace model_checking
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Door { Shut, Checked, Open }
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Side { Inner, Outer }
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct State { inner: Door, outer: Door }
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Action {
+    Check(Side)
+    Open(Side)
+    Shut(Side)
+}
+
+@derive(Copy)
+pub struct Airlock { interlock: bool }
+
+pub fn State.door(s: State, side: Side) -> Door {
+    match side { .Inner => s.inner, .Outer => s.outer }
+}
+
+pub fn State.with(s: State, side: Side, door: Door) -> State {
+    match side { .Inner => State { inner: door, ..s }, .Outer => State { outer: door, ..s } }
+}
+
+pub fn other(side: Side) -> Side {
+    match side { .Inner => .Outer, .Outer => .Inner }
+}
+
+pub fn Airlock.may_check(lock: Airlock, s: State, side: Side) -> bool {
+    let opposite = s.door(other(side))
+    s.door(side) == .Shut && (if lock.interlock { opposite == .Shut } else { opposite != .Open })
+}
+
+impl verify.Model<State, Action> for Airlock {
+    fn init(m: Self, mut out: Vec<State>) { out.push(State { inner: .Shut, outer: .Shut }) }
+
+    fn actions(m: Self, s: State, mut out: Vec<Action>) {
+        let sides: Vec<Side> = [.Inner, .Outer]
+        for side in sides {
+            if m.may_check(s, side) { out.push(.Check(side)) }
+            if s.door(side) == .Checked { out.push(.Open(side)) }
+            if s.door(side) == .Open { out.push(.Shut(side)) }
+        }
+    }
+
+    fn step(m: Self, s: State, a: Action) -> Option<State> {
+        match a {
+            .Check(side) => if m.may_check(s, side) { .Some(s.with(side, .Checked)) } else { .None }
+            .Open(side) => if s.door(side) == .Checked { .Some(s.with(side, .Open)) } else { .None }
+            .Shut(side) => if s.door(side) == .Open { .Some(s.with(side, .Shut)) } else { .None }
+        }
+    }
+
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.inner == .Open && s.outer == .Open {
+            broken.push(verify.FailureId.invariant("airlock", .Custom("both doors open")))
+        }
+    }
+}
+
+impl verify.Named<Action> for Airlock {
+    fn action_name(m: Self, a: Action) -> str { "$a" }
+}
+
+pub fn explore(lock: Airlock) -> verify.Proof<Action> {
+    let model = verify.spec<Airlock, State, Action>(lock)
+    model.try_explore(.{ name: "airlock" }).verdict
+}
+
+pub fn report(lock: Airlock) -> str {
+    match explore(lock) {
+        .Proved { .. } => "proved: both doors are never open together\n"
+        .Violated { witness, .. } => {
+            let out = "broken: both doors can be open together\n"
+            if witness is .Trace { steps, .. } {
+                for step in steps { out.push("  $step\n") }
+            }
+            out
+        }
+        _ => "undecided\n"
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("without interlock, ${report(Airlock { interlock: false })}")?
+    std.sys.Stdio.write_out("with interlock, ${report(Airlock { interlock: true })}")?
+}
+
+test "the interlock keeps both doors from being open together" {
+    assert explore(Airlock { interlock: true }) is .Proved { .. }
+}
+
+test "without the interlock the shortest path to the bug has four steps" {
+    let steps: u64 = match explore(Airlock { interlock: false }) {
+        .Violated { witness: .Trace { steps, .. }, .. } => steps.len()
+        _ => 0
+    }
+    assert steps == 4
+}

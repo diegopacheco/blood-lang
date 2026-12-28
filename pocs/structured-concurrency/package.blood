@@ -1,0 +1,6 @@
+Package {
+    name: "structured-concurrency"
+    version: "0.1.0"
+    entry: "structured_concurrency.main"
+    toolchain: "0.0.26"
+}

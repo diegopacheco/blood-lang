@@ -1,0 +1,63 @@
+namespace http_api
+
+const PORT: u16 = 8080
+
+@derive(std.Json, Eq, Show)
+pub struct Note { id: u64, text: str }
+
+@derive(std.Json)
+pub struct Note.Draft { text: str }
+
+@derive(http.Api)
+pub service Notes {
+    @http.get(path: "/notes")
+    fn list() -> Vec<Note>
+
+    @http.get(path: "/notes/{id}")
+    fn get(id: u64) -> Note fails { std.NotFound }
+
+    @http.post(path: "/notes", status: 201)
+    @http.body(note)
+    fn add(note: Note.Draft) -> Note
+}
+
+pub layer Notes.Memory: Notes {
+    let notes: std.sync.Shared<std.sync.Mutex<Vec<Note>>> = std.sync.Shared.new_mutex<Vec<Note>>([])
+
+    fn list() -> Vec<Note> { std.sync.Shared.with_mutex(notes, { all_notes => all_notes.clone() }) }
+
+    fn get(id: u64) -> Note fails { std.NotFound } {
+        let found = std.sync.Shared.with_mutex(notes, { all_notes => all_notes.find({ n => n.id == id }) })
+        found ?? fail std.NotFound {}
+    }
+
+    fn add(note: Note.Draft) -> Note {
+        std.sync.Shared.with_mutex(notes, { mut all_notes =>
+            let made = Note { id: all_notes.len() + 1, text: note.text.clone() }
+            all_notes.push(made.clone())
+            made
+        })
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Notes.Memory, Notes.Http.App } {
+        std.sys.Stdio.eprintln("http://localhost:$PORT/notes")
+        http.serve(PORT)?
+    }
+}
+
+test "a new note can be read back" {
+    provide { Notes.Memory, Notes.Http.App, http.Call.Loopback } {
+        let api = Notes.Http.Client { base: "http://local" }
+        let made = api.add(Note.Draft { text: "milk" })?
+        assert api.get(made.id)? == made
+        assert api.list()?.len() == 1
+    }
+}
+
+test "a note that does not exist answers 404" {
+    provide { Notes.Memory, Notes.Http.App, http.Call.Loopback } {
+        assert http.call(.Get, "/notes/7").status == 404
+    }
+}

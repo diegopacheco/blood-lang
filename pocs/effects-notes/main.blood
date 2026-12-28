@@ -1,0 +1,43 @@
+namespace effects_notes
+
+const PATH: str = "bin/note.txt"
+
+pub fn save_note(path: str, body: str) -> u64
+    needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let at = std.sys.Clock.now()
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?
+    at
+}
+
+pub fn main()
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let started = save_note(PATH, "first note")?
+    let finished = save_note(PATH, "second note")?
+    let body = std.sys.Fs.read_text(PATH)?
+    std.sys.Stdio.write_out("real disk: $PATH contains '$body'\n")?
+    std.sys.Stdio.write_out("real clock: saves were ${(finished - started) / 1000} us apart\n")?
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let at = save_note("/note.txt", "kept in memory")?
+        let memory = std.sys.Fs.read_text("/note.txt")?
+        std.sys.Stdio.write_out("memory disk: /note.txt contains '$memory'\n")?
+        std.sys.Stdio.write_out("fixed clock: saved at $at\n")?
+    }
+}
+
+test "a note is saved with the time of the clock" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        assert save_note("/note.txt", "hi")? == 0
+        assert std.sys.Fs.read_text("/note.txt")? == "hi"
+    }
+}
+
+test "a failed save keeps the previous note" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.write("/note.txt", b"first")?
+        std.sim.Disk.faults(.{ eio_at: 2, space: 0 })
+        assert (try save_note("/note.txt", "second")) is .Err(_)
+        assert std.sys.Fs.read_text("/note.txt")? == "first"
+    }
+}

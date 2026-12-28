@@ -1,0 +1,55 @@
+namespace json_derive
+
+@derive(std.Json, Eq, Show)
+pub struct Item {
+    sku: str,
+    qty: u64,
+    cents: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Order {
+    @std.Json(rename: "order_id")
+    id: u64,
+    items: Vec<Item>,
+    @std.Json(omit_empty: true)
+    coupon: Option<str>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Receipt {
+    @std.Json(rename: "order_id")
+    id: u64,
+    total_cents: u64,
+    @std.Json(omit_empty: true)
+    coupon: Option<str>,
+}
+
+const INPUT: str = r#"{"order_id": 42, "items": [{"sku": "keyboard", "qty": 1, "cents": 9900}, {"sku": "cable", "qty": 3, "cents": 500}], "coupon": "BLOOD10"}"#
+
+pub fn receipt_of(order: Order) -> Receipt {
+    let total: u64 = 0
+    for item in order.items { total += item.qty * item.cents }
+    Receipt { id: order.id, total_cents: total, coupon: order.coupon.clone() }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let order = std.json.decode<Order>(INPUT)?
+    let receipt = std.json.encode(receipt_of(order))
+    std.sys.Stdio.write_out("order:\n${std.json.format_pretty(INPUT)?}\n")?
+    std.sys.Stdio.write_out("receipt:\n${std.json.format_pretty(receipt)?}\n")?
+}
+
+test "the receipt charges quantity times price for every item" {
+    let order = std.json.decode<Order>(INPUT)?
+    assert receipt_of(order).total_cents == 11400
+}
+
+test "a missing coupon is left out of the JSON" {
+    let receipt = Receipt { id: 1, total_cents: 5, coupon: .None }
+    assert std.json.encode(receipt) == r#"{"order_id":1,"total_cents":5}"#
+}
+
+test "an order without items is rejected" {
+    assert (try std.json.decode<Order>(r#"{"order_id": 1}"#)) is .Err(_)
+}

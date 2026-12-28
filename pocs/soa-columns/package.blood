@@ -1,0 +1,6 @@
+Package {
+    name: "soa-columns"
+    version: "0.1.0"
+    entry: "soa_columns.main"
+    toolchain: "0.0.26"
+}

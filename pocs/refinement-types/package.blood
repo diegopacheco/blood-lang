@@ -1,0 +1,6 @@
+Package {
+    name: "refinement-types"
+    version: "0.1.0"
+    entry: "refinement_types.main"
+    toolchain: "0.0.26"
+}

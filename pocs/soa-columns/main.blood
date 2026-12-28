@@ -1,0 +1,40 @@
+namespace soa_columns
+
+@derive(Copy, std.SoA)
+pub struct Particle { x: f64, speed: f64 }
+
+pub fn build(n: u64) -> Particle.SoA {
+    let out = Particle.SoA.with_capacity(n)
+    for i in 0..n { out.push(Particle { x: 0.0, speed: i.to_f64() }) }
+    out
+}
+
+pub fn step(mut particles: Particle.SoA, dt: f64) {
+    for i in 0..particles.len() {
+        particles.x[i] = particles.x[i] + particles.speed[i] * dt
+    }
+}
+
+pub fn farthest(particles: Particle.SoA) -> f64 {
+    let best = 0.0
+    for x in particles.x { if x > best { best = x } }
+    best
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let particles = build(5)
+    for _ in 0..10 { step(mut particles, 0.5) }
+    for i in 0..particles.len() {
+        std.sys.Stdio.write_out("particle $i: x=${particles.x[i]} speed=${particles.speed[i]}\n")?
+    }
+    std.sys.Stdio.write_out("farthest: ${farthest(particles)}\n")?
+}
+
+test "each step moves a particle by speed times time" {
+    let particles = build(3)
+    step(mut particles, 0.5)
+    step(mut particles, 0.5)
+    assert particles.x[0] == 0.0
+    assert particles.x[2] == 2.0
+    assert farthest(particles) == 2.0
+}

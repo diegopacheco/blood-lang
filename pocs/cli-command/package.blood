@@ -1,0 +1,6 @@
+Package {
+    name: "cli-command"
+    version: "0.1.0"
+    entry: "cli_command.main"
+    toolchain: "0.0.26"
+}

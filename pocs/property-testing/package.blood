@@ -1,0 +1,6 @@
+Package {
+    name: "property-testing"
+    version: "0.1.0"
+    entry: "property_testing.main"
+    toolchain: "0.0.26"
+}

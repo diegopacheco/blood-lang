@@ -1,0 +1,6 @@
+Package {
+    name: "simd-search"
+    version: "0.1.0"
+    entry: "simd_search.main"
+    toolchain: "0.0.26"
+}

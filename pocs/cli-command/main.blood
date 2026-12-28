@@ -1,0 +1,66 @@
+namespace cli_command
+
+@derive(cli.Command)
+pub struct TopWords {
+    @cli.Command(short: "n", help: "How many words to print", default: "3")
+    top: u64,
+    @cli.Command(short: "i", help: "Treat upper and lower case as the same word")
+    ignore_case: bool = false,
+    @cli.Command(positional: true, help: "Words to count")
+    words: Vec<str>,
+}
+
+pub struct Count { word: str, times: u64 }
+
+pub fn ranked(args: TopWords) -> Vec<Count> {
+    let counts: Map<str, u64> = Map.new()
+    for word in args.words {
+        let key = if args.ignore_case { std.text.lower(word) } else { word.clone() }
+        let seen = counts.lookup(key) ?? 0
+        counts.insert(move key, seen + 1)
+    }
+    let out: Vec<Count> = []
+    counts.for_each { word, times => out.push(Count { word: word.clone(), times }) }
+    out.sort_by { a, b =>
+        match b.times.cmp(a.times) {
+            .Equal => a.word.cmp(b.word),
+            order => order,
+        }
+    }
+    out
+}
+
+pub fn print_top(args: TopWords) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let counts = ranked(args)
+    for i in 0..std.num.min(args.top, counts.len()) {
+        std.sys.Stdio.write_out("${counts[i].times} ${counts[i].word}\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    try {
+        let args = cli.parse<TopWords>(std.os.args())?
+        print_top(args)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+        usage => cli.report(usage),
+    }
+}
+
+test "the most frequent word comes first and ties sort by name" {
+    provide { std.sys.Stdio.Capture } {
+        print_top(cli.parse<TopWords>(["-n", "2", "b", "c", "a", "c"])?)?
+        assert std.sys.Stdio.Capture.stdout_text()? == "2 c\n1 a\n"
+    }
+}
+
+test "ignore case merges words" {
+    let counts = ranked(cli.parse<TopWords>(["-i", "Blood", "blood"])?)
+    assert counts.len() == 1
+    assert counts[0].times == 2
+}
+
+test "an unknown flag is refused" {
+    assert (try cli.parse<TopWords>(["--nope"])) is .Err(_)
+}

@@ -1,0 +1,57 @@
+namespace property_testing
+
+@derive(Copy, Eq, Show)
+pub struct Vault { balance: u64, locked: bool }
+
+@derive(Copy, Eq, Show, std.Draw)
+pub enum Action {
+    Deposit(u8)
+    Withdraw(u8)
+    Lock
+}
+
+pub fn apply(mut vault: Vault, action: Action) {
+    match action {
+        .Deposit(n) => { if !vault.locked { vault.balance += n.to_u64() } }
+        .Withdraw(n) => {
+            let amount = n.to_u64()
+            if !vault.locked && vault.balance >= amount { vault.balance -= amount }
+        }
+        .Lock => { vault.locked = true }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let vault = Vault { balance: 0, locked: false }
+    let actions: Vec<Action> = [.Deposit(100), .Withdraw(30), .Withdraw(200), .Lock, .Withdraw(50), .Deposit(10)]
+    for action in actions {
+        apply(mut vault, action)
+        std.sys.Stdio.write_out("$action: balance=${vault.balance} locked=${vault.locked}\n")?
+    }
+}
+
+test "a locked balance never changes" (seed: u64, mut random: std.Tape) {
+    let vault = Vault { balance: 0, locked: false }
+    for _ in 0..random.pick(20) {
+        let before = vault
+        apply(mut vault, random.draw<Action>())
+        assert !before.locked || vault == before
+    }
+}
+
+test "the balance is deposits minus accepted withdrawals" (seed: u64, mut random: std.Tape) {
+    let vault = Vault { balance: 0, locked: false }
+    let expected: u64 = 0
+    for _ in 0..random.pick(20) {
+        let action = random.draw<Action>()
+        if !vault.locked {
+            match action {
+                .Deposit(n) => { expected += n.to_u64() }
+                .Withdraw(n) => { if n.to_u64() <= expected { expected -= n.to_u64() } }
+                .Lock => {}
+            }
+        }
+        apply(mut vault, action)
+        assert vault.balance == expected
+    }
+}

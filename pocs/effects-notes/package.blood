@@ -1,0 +1,6 @@
+Package {
+    name: "effects-notes"
+    version: "0.1.0"
+    entry: "effects_notes.main"
+    toolchain: "0.0.26"
+}

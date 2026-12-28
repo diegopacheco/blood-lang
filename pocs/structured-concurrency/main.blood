@@ -1,0 +1,75 @@
+namespace structured_concurrency
+
+@derive(Copy, Eq, Show)
+pub enum Region { East, Eu, West }
+
+@derive(Copy, Eq, Show)
+pub struct Down { from: Region }
+
+pub fn fetch(from: Region, millis: i64, healthy: bool) -> Region
+    needs { std.tasks.Tasks }
+    fails { Down, std.tasks.Cancelled } {
+    std.tasks.sleep(std.time.millis(millis))?
+    if !healthy { fail Down { from } }
+    from
+}
+
+pub fn fetch_all() -> (Region, Region, Region)
+    needs { std.tasks.Tasks }
+    fails { Down, std.tasks.Cancelled } {
+    all {
+        fetch(.East, 30, true)?,
+        fetch(.Eu, 30, true)?,
+        fetch(.West, 30, true)?,
+    }
+}
+
+pub fn fastest() -> Region needs { std.tasks.Tasks } fails { Down, std.tasks.Cancelled } {
+    race {
+        fetch(.East, 200, true)?,
+        fetch(.Eu, 10, true)?,
+        fetch(.West, 200, true)?,
+    }
+}
+
+pub fn first_healthy() -> Region needs { std.tasks.Tasks } fails { Down, std.tasks.Cancelled } {
+    race_ok {
+        fetch(.East, 5, false)?,
+        fetch(.Eu, 200, true)?,
+        fetch(.West, 40, true)?,
+    }
+}
+
+pub fn sum_squares(n: u64) -> u64 needs { std.tasks.Tasks } {
+    let items = Vec.new<u64>()
+    for i in 1..=n { items.push(i) }
+    let total: u64 = 0
+    for square in std.tasks.par_map(items, { x => x * x }) { total += square }
+    total
+}
+
+pub fn main()
+    needs { std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, Down, std.tasks.Cancelled } {
+    provide { std.tasks.PoolTasks } {
+        let started = std.sys.Clock.now()
+        let (a, b, c) = fetch_all()?
+        let elapsed = (std.sys.Clock.now() - started) / 1_000_000
+        std.sys.Stdio.write_out("all: $a $b $c in $elapsed ms, one by one takes 90 ms\n")?
+        std.sys.Stdio.write_out("race: ${fastest()?} answered first\n")?
+        std.sys.Stdio.write_out("race_ok: ${first_healthy()?} is the first healthy region\n")?
+        std.sys.Stdio.write_out("par_map: sum of squares up to 1000 is ${sum_squares(1000)}\n")?
+    }
+}
+
+test "race returns the fastest region" {
+    provide { std.tasks.Tasks.Deterministic } { assert fastest()? == .Eu }
+}
+
+test "race_ok skips a region that is down" {
+    provide { std.tasks.Tasks.Deterministic } { assert first_healthy()? == .West }
+}
+
+test "parallel sum matches the closed formula" {
+    provide { std.tasks.PoolTasks } { assert sum_squares(100) == 100 * 101 * 201 / 6 }
+}
