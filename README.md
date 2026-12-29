@@ -22,18 +22,21 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 | [json-derive](pocs/json-derive) | `@derive(std.Json)` generates the JSON code at compile time, with renamed and optional fields |
 | [cli-command](pocs/cli-command) | `@derive(cli.Command)` turns a struct into a word counter command with flags and usage errors |
 | [effects-notes](pocs/effects-notes) | `needs` and `provide` swap the disk and the clock, so tests run in memory and inject disk faults |
+| [io-faults](pocs/io-faults) | Breaks a simulated disk and network in 12 ways: full disk, failed and partial writes, power loss, resets, delays, partitions |
 | [refinement-types](pocs/refinement-types) | `where` limits what a type accepts, `requires` and `ensures` guard a function |
+| [refinement-calendar](pocs/refinement-calendar) | A month that can only be 1 to 12, and a build that proves the compiler refuses 6 wrong snippets |
 | [structured-concurrency](pocs/structured-concurrency) | `all`, `race`, `race_ok` and `par_map` run tasks on threads and cancel the losers |
 | [simd-search](pocs/simd-search) | Searches 64 MiB with 16 byte SIMD loads in safe code and times it against a byte loop |
 | [soa-columns](pocs/soa-columns) | `@derive(std.SoA)` stores structs as one column per field |
 | [property-testing](pocs/property-testing) | Random actions against a vault, with failures reduced to a smaller input |
+| [property-codec](pocs/property-codec) | Random round trips and junk input against a compression codec, with a planted bug reduced to its smallest input |
 | [model-checking](pocs/model-checking) | Explores every state of an airlock and prints the shortest path to the bug |
 | [http-api](pocs/http-api) | `@derive(http.Api)` builds the router and a typed client from a service |
 
 ## Stack
 
 - Blood 0.0.26: pinned in each `package.blood`, because the language has no backward compatibility before 1.0.
-- `verify`: Blood's own model checker, used only by `model-checking`.
+- `verify`: Blood's own model checker, used by `model-checking` and `property-codec`.
 - `http`: Blood's own HTTP server and client, used only by `http-api`.
 - Clang 16 or newer: Blood needs it to build native binaries.
 - Bash: the build and run scripts.
@@ -59,7 +62,7 @@ curl localhost:8080/notes/1
 - Tests live beside the code in `main.blood`, and the build refuses to produce a binary when one fails.
 - `http-api` keeps notes in a `Shared<Mutex<Vec<Note>>>`, because requests can run at the same time.
 - `model-checking` stores only the two door states, so the checker can visit every reachable state.
-- `http-api` and `model-checking` commit `package.lock`, so dependencies are pinned by content.
+- `http-api`, `model-checking` and `property-codec` commit `package.lock`, so dependencies are pinned by content.
 
 ## How to run the pocs and the tests
 
