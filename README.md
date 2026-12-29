@@ -6,7 +6,7 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 
 ## How it works
 
-1. Each folder under `pocs/` is an independent Blood package: `main.blood` has the entry point, `package.blood` has the manifest. Small pocs keep all code and tests in `main.blood`, `rest-sqlite` and `tui-memory` split them into files.
+1. Each folder under `pocs/` is an independent Blood package: `src/` has the code and the tests, `scripts/` has the scripts, `package.blood` has the manifest.
 2. `build.sh` runs `blood check`, then `blood test`, then `blood build`. A failing test stops the build.
 3. The native binary goes to `bin/app`, which git ignores.
 4. `run.sh` runs the binary and builds it first when it is missing.
@@ -87,7 +87,7 @@ curl localhost:8081/tasks
 - `http-api` keeps notes in a `Shared<Mutex<Vec<Note>>>`, because requests can run at the same time.
 - `model-checking` stores only the two door states, so the checker can visit every reachable state.
 - `rest-sqlite` tests swap the SQLite file for an in-memory database, and a database error answers 500 with the detail only in the log.
-- `tui-memory` keeps the rules in `game.blood` and the drawing in `screen.blood`. A wrong pair stays visible until the next pick, so the game needs no timer.
+- `tui-memory` keeps the rules in `src/game.blood` and the drawing in `src/screen.blood`. A wrong pair stays visible until the next pick, so the game needs no timer.
 - `http-api`, `rest-sqlite`, `tui-memory`, `model-checking` and `property-codec` commit `package.lock`, so dependencies are pinned by content.
 
 ## How to run the pocs and the tests
@@ -101,14 +101,14 @@ curl -fsSL https://blood-lang.org/install.sh | sh
 Build, test and run any poc:
 
 ```bash
-./pocs/json-derive/build.sh
-./pocs/json-derive/run.sh
+./pocs/json-derive/scripts/build.sh
+./pocs/json-derive/scripts/run.sh
 ```
 
 `cli-command` accepts arguments:
 
 ```bash
-./pocs/cli-command/run.sh -n 1 red blue red
+./pocs/cli-command/scripts/run.sh -n 1 red blue red
 ```
 
 `http-api` runs until Ctrl-C.
@@ -116,21 +116,21 @@ Build, test and run any poc:
 `rest-sqlite` runs in the background, and `stop.sh` keeps the data:
 
 ```bash
-./pocs/rest-sqlite/run.sh
-./pocs/rest-sqlite/stop.sh
+./pocs/rest-sqlite/scripts/run.sh
+./pocs/rest-sqlite/scripts/stop.sh
 ```
 
 `test.sh` calls every endpoint, prints formatted JSON and fails when a status is wrong. It needs `curl` and `jq`, starts the server when it is down, and deletes the task it creates:
 
 ```bash
-./pocs/rest-sqlite/test.sh
+./pocs/rest-sqlite/scripts/test.sh
 ```
 
 `tui-memory` runs in the terminal until `q`, or until `stop.sh` runs in another terminal:
 
 ```bash
-./pocs/tui-memory/run.sh
-./pocs/tui-memory/stop.sh
+./pocs/tui-memory/scripts/run.sh
+./pocs/tui-memory/scripts/stop.sh
 ```
 
 Run only the tests of a poc:
