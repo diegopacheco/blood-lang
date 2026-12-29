@@ -1,0 +1,23 @@
+namespace rest_sqlite
+
+const PORT: u16 = 8081
+const DATABASE: str = "data/tasks.db"
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Open(DATABASE, .{}),
+        TaskDao.Sqlite,
+        TaskService.Live,
+        TaskController.Live,
+        TaskController.Http.App,
+    } {
+        migrate()?
+        let listener = http.listen(PORT)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        std.sys.Stdio.eprintln("listening on http://localhost:$PORT/tasks")
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    }
+}

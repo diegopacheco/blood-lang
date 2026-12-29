@@ -1,0 +1,76 @@
+namespace tui_memory
+
+pub const SIDE: u64 = 4
+pub const CARDS: u64 = SIDE * SIDE
+
+@derive(Copy, Eq, Show)
+pub enum Side { Down, Up, Matched }
+
+@derive(Copy, Eq, Show)
+pub struct Card { face: u64, side: Side }
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Left, Right, Up, Down }
+
+pub struct Game {
+    cards: Vec<Card>,
+    open: Vec<u64>,
+    cursor: u64,
+    moves: u64,
+    random: std.rand.Rng,
+}
+
+fn shuffled(mut random: std.rand.Rng) -> Vec<Card> {
+    let cards: Vec<Card> = []
+    for i in 0..CARDS { cards.push(Card { face: i / 2, side: .Down }) }
+    random.shuffle(mut cards)
+    cards
+}
+
+pub fn Game.new(seed: u64) -> Game {
+    let random = std.rand.seeded(seed)
+    let cards = shuffled(mut random)
+    Game { cards: move cards, open: [], cursor: 0, moves: 0, random: move random }
+}
+
+pub fn Game.restart(mut g: Game) {
+    g.cards = shuffled(mut g.random)
+    g.open.clear()
+    g.cursor = 0
+    g.moves = 0
+}
+
+fn turn_open(mut g: Game, side: Side) {
+    for i in g.open { g.cards[i].side = side }
+    g.open.clear()
+}
+
+pub fn Game.pick(mut g: Game, at: u64) {
+    if g.open.len() == 2 { turn_open(mut g, .Down) }
+    if g.cards[at].side != .Down { return }
+    g.cards[at].side = .Up
+    g.open.push(at)
+    if g.open.len() == 2 {
+        g.moves += 1
+        if g.cards[g.open[0]].face == g.cards[g.open[1]].face { turn_open(mut g, .Matched) }
+    }
+}
+
+pub fn Game.move_cursor(mut g: Game, direction: Direction) {
+    let row = g.cursor / SIDE
+    let col = g.cursor % SIDE
+    g.cursor = match direction {
+        .Left => row * SIDE + (col + SIDE - 1) % SIDE,
+        .Right => row * SIDE + (col + 1) % SIDE,
+        .Up => (row + SIDE - 1) % SIDE * SIDE + col,
+        .Down => (row + 1) % SIDE * SIDE + col,
+    }
+}
+
+pub fn Game.pairs_found(g: Game) -> u64 {
+    let matched: u64 = 0
+    for card in g.cards { if card.side == .Matched { matched += 1 } }
+    matched / 2
+}
+
+pub fn Game.won(g: Game) -> bool { g.pairs_found() == CARDS / 2 }

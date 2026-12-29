@@ -1,0 +1,20 @@
+namespace rest_sqlite
+
+@derive(std.Json, sql.Row, Eq, Show)
+pub struct Task { id: i64, title: str, done: bool }
+
+@derive(std.Json)
+pub struct Task.Draft { title: str, done: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum TaskError { BlankTitle, Missing, Storage }
+
+impl http.Status for TaskError {
+    fn status(e: Self) -> u16 {
+        match e {
+            .BlankTitle => 400,
+            .Missing => 404,
+            .Storage => 500,
+        }
+    }
+}

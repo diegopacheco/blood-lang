@@ -1,0 +1,68 @@
+namespace tui_memory
+
+const FACES: [str; 8] = ["★", "♥", "♦", "♣", "♠", "●", "▲", "■"]
+const COLORS: [u32; 8] = [0xf9e2af, 0xf38ba8, 0xfab387, 0xa6e3a1, 0x89b4fa, 0xcba6f7, 0x94e2d5, 0xf5c2e7]
+const ACCENT: u32 = 0xffffff
+const MUTED: u32 = 0x6c7086
+
+@derive(Copy, Eq, Show)
+pub enum Msg { Pick(u64) }
+
+fn draw_card(g: Game, at: u64, mut v: tui.View<Msg>) {
+    let card = g.cards[at]
+    let hidden = card.side == .Down
+    let selected = g.cursor == at
+    let color = ui.tokens.PackedColor.hex(if hidden { MUTED } else { COLORS[card.face] })
+    let edge = if selected { ui.tokens.PackedColor.hex(ACCENT) } else { color }
+    v.box_keyed("card$at", .{ width: .Fixed(9), height: .Fixed(3), border: if selected { .Double } else { .Rounded }, border_color: edge }) { mut v =>
+        v.text(if hidden { "?" } else { FACES[card.face] }, .{ width: .Fill, align: .Center, foreground: color, bold: !hidden, dim: card.side == .Matched })
+        v.on_click(.Pick(at))
+    }
+}
+
+fn status(g: Game) -> str {
+    if g.won() { return "You won in ${g.moves} moves! Press n to play again" }
+    if g.open.len() == 2 { return "No match, pick another card" }
+    if g.open.len() == 1 { return "Now find its pair" }
+    "Pick a card"
+}
+
+pub fn draw(g: Game, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: .all(1), gap: 1 }) { mut v =>
+        v.text("BLOOD MEMORY", .{ bold: true })
+        v.text("Moves: ${g.moves}   Pairs: ${g.pairs_found()}/${CARDS / 2}")
+        v.col(tui.Box {}) { mut v =>
+            for row in 0..SIDE {
+                v.row(tui.Box { gap: 1 }) { mut v =>
+                    for col in 0..SIDE { draw_card(g, row * SIDE + col, mut v) }
+                }
+            }
+        }
+        v.text(status(g), .{ bold: g.won() })
+        v.text("arrows move, enter or space flips, n new game, q quits", .{ dim: true })
+    }
+}
+
+pub fn update(mut g: Game, msg: Msg) -> tui.Action {
+    match msg {
+        .Pick(at) => {
+            g.cursor = at
+            g.pick(at)
+        }
+    }
+    .Redraw
+}
+
+fn pressed(code: u32, ev: terminal.Event) -> bool { tui.matches_chord(tui.chord(code, 0), ev) }
+
+pub fn on_key(mut g: Game, ev: terminal.Event) -> tui.Action {
+    if pressed('q', ev) { return .Quit }
+    if pressed('n', ev) { g.restart() }
+    else if pressed(terminal.KEY_LEFT, ev) { g.move_cursor(.Left) }
+    else if pressed(terminal.KEY_RIGHT, ev) { g.move_cursor(.Right) }
+    else if pressed(terminal.KEY_UP, ev) { g.move_cursor(.Up) }
+    else if pressed(terminal.KEY_DOWN, ev) { g.move_cursor(.Down) }
+    else if pressed(terminal.KEY_ENTER, ev) || pressed(' ', ev) { g.pick(g.cursor) }
+    else { return .None }
+    .Redraw
+}

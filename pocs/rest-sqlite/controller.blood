@@ -1,0 +1,29 @@
+namespace rest_sqlite
+
+@derive(http.Api)
+pub service TaskController {
+    @http.get(path: "/tasks")
+    fn list() -> Vec<Task> fails { TaskError }
+
+    @http.get(path: "/tasks/{id}")
+    fn get(id: i64) -> Task fails { TaskError }
+
+    @http.post(path: "/tasks", status: 201)
+    @http.body(draft)
+    fn create(draft: Task.Draft) -> Task fails { TaskError }
+
+    @http.put(path: "/tasks/{id}")
+    @http.body(draft)
+    fn update(id: i64, draft: Task.Draft) -> Task fails { TaskError }
+
+    @http.delete(path: "/tasks/{id}", status: 204)
+    fn delete(id: i64) fails { TaskError }
+}
+
+pub layer TaskController.Live: TaskController needs { TaskService } {
+    fn list() -> Vec<Task> fails { TaskError } { TaskService.list()? }
+    fn get(id: i64) -> Task fails { TaskError } { TaskService.get(id)? }
+    fn create(draft: Task.Draft) -> Task fails { TaskError } { TaskService.create(draft)? }
+    fn update(id: i64, draft: Task.Draft) -> Task fails { TaskError } { TaskService.update(id, draft)? }
+    fn delete(id: i64) fails { TaskError } { TaskService.delete(id)? }
+}

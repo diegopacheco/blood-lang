@@ -1,0 +1,47 @@
+namespace rest_sqlite
+
+pub service TaskService {
+    fn list() -> Vec<Task> fails { TaskError }
+    fn get(id: i64) -> Task fails { TaskError }
+    fn create(draft: Task.Draft) -> Task fails { TaskError }
+    fn update(id: i64, draft: Task.Draft) -> Task fails { TaskError }
+    fn delete(id: i64) fails { TaskError }
+}
+
+fn storage_failed(e: sql.Error) -> TaskError needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("storage error: $e")
+    .Storage
+}
+
+fn cleaned(draft: Task.Draft) -> Task.Draft fails { TaskError } {
+    let title = draft.title.trim().clone()
+    if title.is_empty() { fail TaskError.BlankTitle }
+    Task.Draft { title, done: draft.done }
+}
+
+pub layer TaskService.Live: TaskService needs { TaskDao, std.sys.Stdio } {
+    fn list() -> Vec<Task> fails { TaskError } {
+        try { TaskDao.all()? } catch { e => fail storage_failed(e) }
+    }
+
+    fn get(id: i64) -> Task fails { TaskError } {
+        let found = try { TaskDao.find(id)? } catch { e => fail storage_failed(e) }
+        found ?? fail TaskError.Missing
+    }
+
+    fn create(draft: Task.Draft) -> Task fails { TaskError } {
+        let ready = cleaned(draft)?
+        try { TaskDao.insert(ready)? } catch { e => fail storage_failed(e) }
+    }
+
+    fn update(id: i64, draft: Task.Draft) -> Task fails { TaskError } {
+        let ready = cleaned(draft)?
+        let updated = try { TaskDao.update(id, ready)? } catch { e => fail storage_failed(e) }
+        updated ?? fail TaskError.Missing
+    }
+
+    fn delete(id: i64) fails { TaskError } {
+        let deleted = try { TaskDao.delete(id)? } catch { e => fail storage_failed(e) }
+        if !deleted { fail TaskError.Missing }
+    }
+}

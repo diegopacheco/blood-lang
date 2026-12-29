@@ -1,0 +1,97 @@
+namespace tui_memory
+
+fn pair_of(g: Game, at: u64) -> u64 {
+    for i in 0..CARDS { if i != at && g.cards[i].face == g.cards[at].face { return i } }
+    at
+}
+
+fn stranger_of(g: Game, at: u64) -> u64 {
+    for i in 0..CARDS { if g.cards[i].face != g.cards[at].face { return i } }
+    at
+}
+
+test "every face is dealt exactly twice, so the game can always be won" {
+    for seed in 0..50 {
+        let g = Game.new(seed)
+        for face in 0..CARDS / 2 {
+            let dealt: u64 = 0
+            for card in g.cards { if card.face == face { dealt += 1 } }
+            assert dealt == 2
+        }
+    }
+}
+
+test "a pair stays matched and counts one move" {
+    let g = Game.new(1)
+    let pair = pair_of(g, 0)
+    g.pick(0)
+    g.pick(pair)
+    assert g.cards[0].side == .Matched && g.cards[pair].side == .Matched
+    assert g.moves == 1 && g.pairs_found() == 1
+}
+
+test "a wrong pair stays visible until the next pick, then hides" {
+    let g = Game.new(1)
+    let wrong = stranger_of(g, 0)
+    g.pick(0)
+    g.pick(wrong)
+    assert g.cards[0].side == .Up && g.cards[wrong].side == .Up
+    g.pick(0)
+    assert g.cards[0].side == .Up && g.cards[wrong].side == .Down
+    assert g.moves == 1
+}
+
+test "picking the same card twice is not a pair and not a move" {
+    let g = Game.new(1)
+    g.pick(0)
+    g.pick(0)
+    assert g.moves == 0 && g.open.len() == 1
+}
+
+test "finding all pairs wins and a restart hides every card" {
+    let g = Game.new(3)
+    for at in 0..CARDS {
+        assert !g.won()
+        if g.cards[at].side == .Down {
+            let pair = pair_of(g, at)
+            g.pick(at)
+            g.pick(pair)
+        }
+        if g.pairs_found() == CARDS / 2 { break }
+    }
+    assert g.won() && g.moves == CARDS / 2
+    g.restart()
+    assert g.moves == 0 && g.pairs_found() == 0
+    for card in g.cards { assert card.side == .Down }
+}
+
+test "the cursor wraps at every edge" {
+    let g = Game.new(1)
+    g.move_cursor(.Left)
+    assert g.cursor == 3
+    g.move_cursor(.Up)
+    assert g.cursor == 15
+    g.move_cursor(.Right)
+    assert g.cursor == 12
+    g.move_cursor(.Down)
+    assert g.cursor == 0
+}
+
+test "the screen never shows the face of a hidden card" {
+    let g = Game.new(1)
+    let app = tui.TestApp.new<Msg>(80, 24)
+    app.draw { mut v => draw(g, mut v) }
+    for face in FACES { assert !app.contains(face) }
+    let _ = on_key(mut g, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS })
+    app.draw { mut v => draw(g, mut v) }
+    assert app.contains(FACES[g.cards[0].face])
+}
+
+test "a mouse click flips the card under the pointer" {
+    let g = Game.new(1)
+    let app = tui.TestApp.new<Msg>(80, 24)
+    app.draw { mut v => draw(g, mut v) }
+    let .Some(i) = app.click(15, 6) else { assert false; return }
+    let _ = update(mut g, app.rt.view.msgs[i])
+    assert g.cards[1].side == .Up && g.cursor == 1
+}

@@ -1,0 +1,47 @@
+namespace rest_sqlite
+
+test "a task lives through create, read, update and delete" {
+    provide { std.sys.Host, sql.sqlite.Memory, TaskDao.Sqlite, TaskService.Live, TaskController.Live, TaskController.Http.App, http.Call.Loopback } {
+        migrate()?
+        let api = TaskController.Http.Client { base: "http://local" }
+        let made = api.create(Task.Draft { title: "  buy milk  " })?
+        assert made == Task { id: 1, title: "buy milk", done: false }
+        assert api.get(1)? == made
+        assert api.update(1, Task.Draft { title: "buy bread", done: true })? == Task { id: 1, title: "buy bread", done: true }
+        assert api.list()? == [Task { id: 1, title: "buy bread", done: true }]
+        api.delete(1)?
+        assert api.list()?.is_empty()
+    }
+}
+
+test "a task that does not exist answers 404 on every route that takes an id" {
+    provide { std.sys.Host, sql.sqlite.Memory, TaskDao.Sqlite, TaskService.Live, TaskController.Live, TaskController.Http.App, http.Call.Loopback } {
+        migrate()?
+        assert http.call(.Get, "/tasks/7").status == 404
+        assert http.call(.Delete, "/tasks/7").status == 404
+        assert (try TaskService.update(7, Task.Draft { title: "x" })) is .Err(.Missing)
+    }
+}
+
+test "a blank title is refused and never reaches the database" {
+    provide { std.sys.Host, sql.sqlite.Memory, TaskDao.Sqlite, TaskService.Live } {
+        migrate()?
+        assert (try TaskService.create(Task.Draft { title: "   " })) is .Err(.BlankTitle)
+        assert TaskDao.all()?.is_empty()
+    }
+}
+
+test "SQL inside a title is stored as text" {
+    provide { std.sys.Host, sql.sqlite.Memory, TaskDao.Sqlite } {
+        migrate()?
+        let attack = "x'); DROP TABLE tasks; --"
+        let _ = TaskDao.insert(Task.Draft { title: attack.clone() })?
+        assert TaskDao.all()?[0].title == attack
+    }
+}
+
+test "a storage failure answers 500 instead of an empty list" {
+    provide { std.sys.Host, sql.sqlite.Memory, TaskDao.Sqlite, TaskService.Live, TaskController.Live, TaskController.Http.App, http.Call.Loopback } {
+        assert http.call(.Get, "/tasks").status == 500
+    }
+}

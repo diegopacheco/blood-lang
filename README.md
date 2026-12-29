@@ -6,14 +6,19 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 
 ## How it works
 
-1. Each folder under `pocs/` is an independent Blood package: `main.blood` has the code and the tests, `package.blood` has the manifest.
+1. Each folder under `pocs/` is an independent Blood package: `main.blood` has the entry point, `package.blood` has the manifest. Small pocs keep all code and tests in `main.blood`, `rest-sqlite` and `tui-memory` split them into files.
 2. `build.sh` runs `blood check`, then `blood test`, then `blood build`. A failing test stops the build.
 3. The native binary goes to `bin/app`, which git ignores.
 4. `run.sh` runs the binary and builds it first when it is missing.
+5. `rest-sqlite` and `tui-memory` also have `stop.sh`, which stops the process that `run.sh` recorded in `.run/app.pid`.
 
 ## Architecture
 
 ![Architecture](assets/architecture.svg)
+
+`rest-sqlite` has three layers. Each one is a Blood `service` that only knows the layer below it:
+
+![rest-sqlite layers](assets/rest-sqlite.svg)
 
 ## Features
 
@@ -32,12 +37,16 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 | [property-codec](pocs/property-codec) | Random round trips and junk input against a compression codec, with a planted bug reduced to its smallest input |
 | [model-checking](pocs/model-checking) | Explores every state of an airlock and prints the shortest path to the bug |
 | [http-api](pocs/http-api) | `@derive(http.Api)` builds the router and a typed client from a service |
+| [rest-sqlite](pocs/rest-sqlite) | A REST service with controller, service and dao layers that stores tasks in a SQLite file |
+| [tui-memory](pocs/tui-memory) | A full-screen memory game for the terminal, played with the keyboard or the mouse |
 
 ## Stack
 
 - Blood 0.0.26: pinned in each `package.blood`, because the language has no backward compatibility before 1.0.
 - `verify`: Blood's own model checker, used by `model-checking` and `property-codec`.
-- `http`: Blood's own HTTP server and client, used only by `http-api`.
+- `http`: Blood's own HTTP server and client, used by `http-api` and `rest-sqlite`.
+- `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, used by `rest-sqlite`, so no C library is needed.
+- `tui`, `terminal` and `ui.tokens`: Blood's own terminal UI packages, used by `tui-memory`.
 - Clang 16 or newer: Blood needs it to build native binaries.
 - Bash: the build and run scripts.
 
@@ -56,13 +65,30 @@ curl -X POST localhost:8080/notes -H 'content-type: application/json' -d '{"text
 curl localhost:8080/notes/1
 ```
 
+`rest-sqlite` listens on `http://localhost:8081` and keeps tasks in `data/tasks.db`.
+
+| Method | Path | Body | Answers |
+|---|---|---|---|
+| GET | `/tasks` | none | 200 with every task |
+| GET | `/tasks/{id}` | none | 200 with the task, 404 when it does not exist |
+| POST | `/tasks` | `{"title": "learn blood"}` | 201 with the new task, 400 when `title` is blank, 422 when it is missing |
+| PUT | `/tasks/{id}` | `{"title": "learn blood", "done": true}` | 200 with the task, 400, 404 or 422 |
+| DELETE | `/tasks/{id}` | none | 204, or 404 when it does not exist |
+
+```bash
+curl -X POST localhost:8081/tasks -H 'content-type: application/json' -d '{"title": "learn blood"}'
+curl localhost:8081/tasks
+```
+
 ## Key data structures and design decisions
 
 - One package per folder, with no shared code, so any poc can be copied out and still build.
-- Tests live beside the code in `main.blood`, and the build refuses to produce a binary when one fails.
+- Tests live beside the code, and the build refuses to produce a binary when one fails.
 - `http-api` keeps notes in a `Shared<Mutex<Vec<Note>>>`, because requests can run at the same time.
 - `model-checking` stores only the two door states, so the checker can visit every reachable state.
-- `http-api`, `model-checking` and `property-codec` commit `package.lock`, so dependencies are pinned by content.
+- `rest-sqlite` tests swap the SQLite file for an in-memory database, and a database error answers 500 with the detail only in the log.
+- `tui-memory` keeps the rules in `game.blood` and the drawing in `screen.blood`. A wrong pair stays visible until the next pick, so the game needs no timer.
+- `http-api`, `rest-sqlite`, `tui-memory`, `model-checking` and `property-codec` commit `package.lock`, so dependencies are pinned by content.
 
 ## How to run the pocs and the tests
 
@@ -87,11 +113,39 @@ Build, test and run any poc:
 
 `http-api` runs until Ctrl-C.
 
+`rest-sqlite` runs in the background, and `stop.sh` keeps the data:
+
+```bash
+./pocs/rest-sqlite/run.sh
+./pocs/rest-sqlite/stop.sh
+```
+
+`tui-memory` runs in the terminal until `q`, or until `stop.sh` runs in another terminal:
+
+```bash
+./pocs/tui-memory/run.sh
+./pocs/tui-memory/stop.sh
+```
+
 Run only the tests of a poc:
 
 ```bash
 cd pocs/json-derive
 ~/.blood/bin/blood test
 ```
+
+## Printscreens
+
+A new `tui-memory` game. All 16 cards are hidden and the double border is the cursor:
+
+![New game](pocs/tui-memory/printscreens/start.png)
+
+In the middle of a game. Matched pairs stay visible, and one card is waiting for its pair:
+
+![Game in progress](pocs/tui-memory/printscreens/playing.png)
+
+All 8 pairs found, with the number of moves:
+
+![Game won](pocs/tui-memory/printscreens/won.png)
 
 Blood is early pre-alpha, and its cryptography and TLS are unaudited.

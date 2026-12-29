@@ -1,0 +1,37 @@
+namespace rest_sqlite
+
+const MIGRATION: str = "CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL)"
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([sql.Migration { version: 1, name: "create_tasks", up: MIGRATION }])?
+}
+
+pub service TaskDao {
+    fn all() -> Vec<Task> fails { sql.Error }
+    fn find(id: i64) -> Option<Task> fails { sql.Error }
+    fn insert(draft: Task.Draft) -> Task fails { sql.Error }
+    fn update(id: i64, draft: Task.Draft) -> Option<Task> fails { sql.Error }
+    fn delete(id: i64) -> bool fails { sql.Error }
+}
+
+pub layer TaskDao.Sqlite: TaskDao needs { sql.Db } {
+    fn all() -> Vec<Task> fails { sql.Error } {
+        sql"SELECT id, title, done FROM tasks ORDER BY id".query_as<Task>()?
+    }
+
+    fn find(id: i64) -> Option<Task> fails { sql.Error } {
+        sql"SELECT id, title, done FROM tasks WHERE id = $id".query_opt<Task>()?
+    }
+
+    fn insert(draft: Task.Draft) -> Task fails { sql.Error } {
+        sql"INSERT INTO tasks(title, done) VALUES(${draft.title}, ${draft.done}) RETURNING id, title, done".returning_one<Task>()?
+    }
+
+    fn update(id: i64, draft: Task.Draft) -> Option<Task> fails { sql.Error } {
+        sql"UPDATE tasks SET title = ${draft.title}, done = ${draft.done} WHERE id = $id RETURNING id, title, done".returning_opt<Task>()?
+    }
+
+    fn delete(id: i64) -> bool fails { sql.Error } {
+        sql"DELETE FROM tasks WHERE id = $id".exec()? > 0
+    }
+}
