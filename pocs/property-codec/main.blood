@@ -1,0 +1,135 @@
+namespace property_codec
+
+const LONGEST: u64 = 255
+
+@derive(Copy, Eq, Show)
+pub struct Corrupt { at: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct Run { len: u64, byte: u8 }
+
+pub fn encode_with(data: Vec<u8>, longest: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    let at: u64 = 0
+    while at < data.len() {
+        let end = at + 1
+        while end < data.len() && data[end] == data[at] && end - at < longest { end += 1 }
+        out.push((end - at).to_u8())
+        out.push(data[at])
+        at = end
+    }
+    out
+}
+
+pub fn encode(data: Vec<u8>) -> Vec<u8> { encode_with(data, LONGEST) }
+
+pub fn decode(packed: Vec<u8>) -> Vec<u8> fails { Corrupt } {
+    let out = Vec.new<u8>()
+    let at: u64 = 0
+    while at < packed.len() {
+        if at + 1 == packed.len() || packed[at] == 0 { fail Corrupt { at } }
+        for _ in 0..packed[at].to_u64() { out.push(packed[at + 1]) }
+        at += 2
+    }
+    out
+}
+
+pub fn decoded_len(packed: Vec<u8>) -> u64 fails { Corrupt } {
+    let total: u64 = 0
+    let at: u64 = 0
+    while at < packed.len() {
+        if at + 1 == packed.len() || packed[at] == 0 { fail Corrupt { at } }
+        total += packed[at].to_u64()
+        at += 2
+    }
+    total
+}
+
+fn draw_runs(mut random: std.Tape) -> Vec<Run> {
+    random.vec(6, { mut t => Run { len: t.uint_span(1, 600), byte: t.draw<u8>() } })
+}
+
+fn expand(runs: Vec<Run>) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for run in runs { for _ in 0..run.len { out.push(run.byte) } }
+    out
+}
+
+fn round_trips(mut random: std.Tape, longest: u64) -> bool {
+    let runs = draw_runs(mut random)
+    random.show("runs", runs)
+    let data = expand(runs)
+    match try decode(encode_with(data, longest)) { .Ok(back) => back == data, .Err(_) => false }
+}
+
+pub fn check_codec(longest: u64) -> verify.Proof<()> {
+    verify.check(.{ name: "round trip", seed: 7, trials: 200 }) { mut random => round_trips(mut random, longest) }
+}
+
+pub fn report(longest: u64) -> str {
+    match check_codec(longest) {
+        .Sampled { accepted, .. } => "held for $accepted random inputs"
+        .Violated { detail, .. } => "broken: $detail"
+        _ => "undecided"
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, Corrupt } {
+    let data = expand([Run { len: 1000, byte: 7 }, Run { len: 2, byte: 9 }])
+    let packed = encode(data)
+    std.sys.Stdio.write_out("${data.len()} bytes packed into ${packed.len()}: $packed\n")?
+    std.sys.Stdio.write_out("unpacks to ${decoded_len(packed)?} bytes, same as before: ${decode(packed)? == data}\n")?
+    std.sys.Stdio.write_out("runs up to 255, ${report(LONGEST)}\n")?
+    std.sys.Stdio.write_out("runs up to 256, ${report(LONGEST + 1)}\n")?
+}
+
+test "decoding what was encoded gives the same bytes back" {
+    verify.property(.{ name: "round trip", seed: 1, trials: 200 }) { mut random => round_trips(mut random, LONGEST) }
+}
+
+test "a run is only split when its count is full" {
+    verify.property(.{ name: "smallest form", seed: 2, trials: 200 }) { mut random =>
+        let packed = encode(expand(draw_runs(mut random)))
+        let smallest = true
+        for at in 0..packed.len() / 2 {
+            let next = at * 2 + 2
+            if next < packed.len() && packed[next + 1] == packed[next - 1] && packed[next - 2] != 255 { smallest = false }
+        }
+        smallest
+    }
+}
+
+test "junk is refused or decoded, and what decodes survives a round trip" {
+    verify.property(.{ name: "junk", seed: 3, trials: 500 }) { mut random =>
+        let packed = random.bytes(12)
+        random.show("packed", packed)
+        match try decode(packed) {
+            .Ok(data) => match try decode(encode(data)) { .Ok(back) => back == data, .Err(_) => false },
+            .Err(e) => packed.len() % 2 == 1 || packed[e.at] == 0,
+        }
+    }
+}
+
+test "the length without decoding matches the decoded length" {
+    verify.compare(
+        .{ name: "length", seed: 4, trials: 500 },
+        { mut random => random.bytes(12) },
+        { packed => try decoded_len(packed) },
+        { packed => match try decode(packed) { .Ok(data) => Result<u64, Corrupt>.Ok(data.len()), .Err(e) => Result<u64, Corrupt>.Err(e) } },
+    )
+}
+
+test "a count that overflows is caught and shrunk to one run of 256" {
+    match check_codec(LONGEST + 1) {
+        .Violated { detail, .. } => { assert detail.contains("runs=[Run { len: 256, byte: 0 }]") }
+        _ => { assert false }
+    }
+}
+
+test "the token of a failure replays the same failure" {
+    let .Some(token) = check_codec(LONGEST + 1).token() else { assert false; return }
+    let replayed = verify.check(.{ name: "round trip", replay: token.clone() }) { mut random => round_trips(mut random, LONGEST + 1) }
+    assert replayed is .Violated { .. }
+    let fixed = verify.check(.{ name: "round trip", replay: token }) { mut random => round_trips(mut random, LONGEST) }
+    assert fixed is .Sampled { .. }
+}

@@ -1,0 +1,1 @@
+fn wrong(m: Month) -> Month { m + 1 }

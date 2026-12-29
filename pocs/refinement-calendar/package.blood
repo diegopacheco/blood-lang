@@ -1,0 +1,6 @@
+Package {
+    name: "refinement-calendar"
+    version: "0.1.0"
+    entry: "refinement_calendar.main"
+    toolchain: "0.0.26"
+}

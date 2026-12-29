@@ -1,0 +1,7 @@
+Package {
+    name: "property-codec"
+    version: "0.1.0"
+    entry: "property_codec.main"
+    toolchain: "0.0.26"
+    deps: [Dep { name: "verify", source: .Blood }]
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "io-faults"
+    version: "0.1.0"
+    entry: "io_faults.main"
+    toolchain: "0.0.26"
+}
