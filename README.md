@@ -120,6 +120,12 @@ Build, test and run any poc:
 ./pocs/rest-sqlite/stop.sh
 ```
 
+`test.sh` calls every endpoint, prints formatted JSON and fails when a status is wrong. It needs `curl` and `jq`, starts the server when it is down, and deletes the task it creates:
+
+```bash
+./pocs/rest-sqlite/test.sh
+```
+
 `tui-memory` runs in the terminal until `q`, or until `stop.sh` runs in another terminal:
 
 ```bash
