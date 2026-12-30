@@ -1,0 +1,65 @@
+namespace money_ledger
+
+fn open_bank() needs { sql.Db } fails { sql.Error, LedgerError } {
+    migrate()?
+    account<Usd>("bank").open(true)?
+    account<Usd>("alice").open(false)?
+    account<Usd>("bob").open(false)?
+    account<Brl>("carla").open(false)?
+}
+
+test "a transfer moves the money from one account to the other" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        open_bank()?
+        assert transfer(usd(10_000)).from(account("bank")).to(account("alice")).post("pay-1")? == .Now
+        assert transfer(usd(2_550)).from(account("alice")).to(account("bob")).post("pay-2")? == .Now
+        assert account<Usd>("alice").balance()? == Money<Usd> { cents: 7_450 }
+        assert account<Usd>("bob").balance()? == Money<Usd> { cents: 2_550 }
+        assert account<Usd>("bank").balance()? == Money<Usd> { cents: -10_000 }
+        assert unbalanced()? == 0
+    }
+}
+
+test "sending the same key again moves nothing, and the ledger still accepts new transfers" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        open_bank()?
+        let pay = transfer(usd(500)).from(account("bank")).to(account("alice"))
+        assert pay.post("pay-1")? == .Now
+        assert pay.post("pay-1")? == .Before
+        assert account<Usd>("alice").balance()? == Money<Usd> { cents: 500 }
+        assert pay.post("pay-2")? == .Now
+        assert account<Usd>("alice").balance()? == Money<Usd> { cents: 1_000 }
+    }
+}
+
+test "a key used for one transfer is refused for a different one" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        open_bank()?
+        let _ = transfer(usd(500)).from(account("bank")).to(account("alice")).post("pay-1")?
+        let other = transfer(usd(501)).from(account("bank")).to(account("alice"))
+        assert (try { let _ = other.post("pay-1")?; false } catch { LedgerError.KeyReused => true, _ => ? })
+        assert account<Usd>("alice").balance()? == Money<Usd> { cents: 500 }
+    }
+}
+
+test "an account cannot send more than it has, not even one cent" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        open_bank()?
+        let _ = transfer(usd(500)).from(account("bank")).to(account("alice")).post("pay-1")?
+        let too_much = transfer(usd(501)).from(account("alice")).to(account("bob"))
+        assert (try { let _ = too_much.post("pay-2")?; false } catch { LedgerError.InsufficientFunds => true, _ => ? })
+        assert history("alice")?.len() == 1
+        assert transfer(usd(500)).from(account("alice")).to(account("bob")).post("pay-2")? == .Now
+        assert account<Usd>("alice").balance()? == Money.zero<Usd>()
+    }
+}
+
+test "a stored account in another currency is refused even when the name was typed wrong in code" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        open_bank()?
+        let wrong = transfer(usd(500)).from(account("bank")).to(account("carla"))
+        assert (try { let _ = wrong.post("pay-1")?; false } catch { LedgerError.WrongCurrency { name } => name == "carla", _ => ? })
+        assert unbalanced()? == 0
+        assert history("bank")?.is_empty()
+    }
+}

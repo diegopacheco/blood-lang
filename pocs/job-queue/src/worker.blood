@@ -1,0 +1,53 @@
+namespace job_queue
+
+pub service Runner {
+    fn run(jobs: Vec<Job>) -> Vec<Outcome> fails { std.sys.IoError }
+}
+
+pub service Report {
+    fn settled(job: Job, outcome: Outcome) fails { std.sys.IoError }
+}
+
+@derive(Copy)
+pub struct WorkerOptions { parallel: u64 = 4, timeout_ms: i64 = 30_000 }
+
+const LEASE_MARGIN_MS: i64 = 30_000
+
+pub fn outcome_of(output: std.sys.Output, timeout_ms: i64) -> Outcome {
+    if output.timed_out { return .Failed("stopped after $timeout_ms ms") }
+    match output.status {
+        .Code(0) => .Succeeded
+        .Code(code) => .Failed("exit $code ${output.stderr.trim()}".trim())
+        .Signal(number) => .Failed("stopped by signal $number")
+        .Unknown => .Failed("ended without a status")
+    }
+}
+
+pub layer Runner.Shell(timeout_ms: i64): Runner needs { std.sys.Process, std.sys.Env } {
+    fn run(jobs: Vec<Job>) -> Vec<Outcome> fails { std.sys.IoError } {
+        let commands: Vec<std.sys.Command> = []
+        for job in jobs {
+            let command = std.sys.shell_command(job.command)
+            std.sys.timeout(mut command, timeout_ms.to_u64() * 1_000_000)
+            commands.push(command)
+        }
+        let outputs = std.sys.run_batch(commands, commands.len())?
+        [outcome_of(output, timeout_ms) for output in outputs]
+    }
+}
+
+pub fn work(options: WorkerOptions)
+    needs { sql.Db, std.sys.Clock, Runner, Report } fails { sql.Error, std.sys.IoError } {
+    while true {
+        let jobs = claim(options.parallel.to_i64(), options.timeout_ms + LEASE_MARGIN_MS)?
+        if jobs.is_empty() {
+            let .Some(due) = next_due()? else { return }
+            std.sys.Clock.sleep(std.time.millis(std.num.max(due - now_ms(), 1)))
+            continue
+        }
+        let outcomes = Runner.run(jobs)?
+        for i in 0..jobs.len() {
+            if settle(jobs[i], outcomes[i])? { Report.settled(jobs[i], outcomes[i])? }
+        }
+    }
+}

@@ -1,0 +1,34 @@
+namespace kv_wal
+
+fn draw_change(mut random: std.Tape) -> Change {
+    let key = random.utf8(6)
+    if random.pick(3) == 0 { Change.Delete { key } } else { Change.Set { key, value: random.utf8(20) } }
+}
+
+test "a log cut at any byte replays only whole changes, in order" (seed: u64, mut random: std.Tape) {
+    let written: Vec<Change> = []
+    let log = std.bytes.Bytes.new()
+    let ends: Vec<u64> = [0]
+    for _ in 0..random.pick(6) {
+        let change = draw_change(mut random)
+        log.push_bytes(encode(change).view_of())
+        ends.push(log.len())
+        written.push(change)
+    }
+    for cut in 0..=log.len() {
+        let found = replay(log.view_of()[0..cut])
+        let whole = ends.count { end => end <= cut } - 1
+        assert found.changes.len() == whole
+        assert found.valid == ends[whole]
+        for i in 0..whole { assert found.changes[i] == written[i] }
+    }
+}
+
+test "one flipped bit is never read as a different change" (seed: u64, mut random: std.Tape) {
+    let change = draw_change(mut random)
+    let log = encode(change).into_vec()
+    let at = random.pick(log.len())
+    let bit = random.pick(8)
+    log[at] = log[at] ^ (1u8 << bit.to_u8())
+    assert replay(log).changes.is_empty()
+}

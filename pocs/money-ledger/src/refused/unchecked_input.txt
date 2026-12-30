@@ -1,0 +1,2 @@
+
+fn wrong(typed: u64) -> Amount<Usd> { usd(typed) }

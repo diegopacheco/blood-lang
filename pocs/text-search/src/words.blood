@@ -1,0 +1,33 @@
+namespace text_search
+
+pub struct WordCount { counts: Map<str, u32>, total: u64 }
+
+fn is_word_char(c: u32) -> bool {
+    c >= 128 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let lower = std.text.lower(text)
+    for c in lower.chars() {
+        if is_word_char(c) {
+            word.push_scalar(c)
+        } else if !word.is_empty() {
+            out.push(std.mem.replace(mut word, ""))
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+pub fn count_words(text: str) -> WordCount {
+    let counts: Map<str, u32> = Map.new()
+    let found = words(text)
+    let total = found.len()
+    for word in move found {
+        let seen = counts.lookup(word) ?? 0
+        counts.insert(word, seen + 1)
+    }
+    WordCount { counts, total }
+}

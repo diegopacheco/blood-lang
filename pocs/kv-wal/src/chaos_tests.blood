@@ -1,0 +1,38 @@
+namespace kv_wal
+
+test "a confirmed write survives a power cut at every disk operation" {
+    let report = crash_everywhere()?
+    assert report.points > STEPS
+    assert report.lost == 0
+    assert report.recovered == report.crashes
+}
+
+test "after a failed write the store refuses more writes until it is opened again" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        with_store("/kv.log") { mut store =>
+            store.set("ana", "1")?
+            std.sim.Disk.faults(.{ eio_at: 0, space: 1 })
+            let failed: Option<()> = try store.set("ana", "2")
+            assert failed.is_none()
+            std.sim.Disk.faults(.{ eio_at: 0, space: 0 })
+            assert (try { store.set("ana", "3")?; false } catch { StoreError.Broken => true, StoreError.TooLarge | std.sys.IoError { .. } => false })
+        }?
+        with_store("/kv.log") { mut store =>
+            store.set("ana", "4")?
+            assert store.get("ana") == .Some("4")
+        }?
+    }
+}
+
+test "a full disk fails the write and keeps the old value" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        with_store("/kv.log") { mut store =>
+            store.set("ana", "1")?
+            std.sim.Disk.faults(.{ eio_at: 0, space: store.size + 5 })
+            let failed: Option<()> = try store.set("ana", "2")
+            assert failed.is_none()
+        }?
+        std.sim.Disk.faults(.{ eio_at: 0, space: 0 })
+        with_store("/kv.log") { mut store => assert store.get("ana") == .Some("1") }?
+    }
+}

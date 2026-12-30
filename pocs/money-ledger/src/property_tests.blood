@@ -1,0 +1,59 @@
+namespace money_ledger
+
+fn draw_money(mut random: std.Tape) -> Money<Usd> {
+    Money<Usd> { cents: random.uint_span(0, 2_000_000).to_i64() - 1_000_000 }
+}
+
+test "adding money follows the laws of a commutative group" (seed: u64, mut random: std.Tape) {
+    let a = draw_money(mut random)
+    let b = draw_money(mut random)
+    let c = draw_money(mut random)
+    assert a.add(b) == b.add(a)
+    assert a.add(b).add(c) == a.add(b.add(c))
+    assert a.add(Money.zero()) == a
+    assert a.add(a.negate()) == Money.zero()
+    assert a.subtract(b).add(b) == a
+}
+
+test "a split never loses a cent, and no two parts differ by more than one" (seed: u64, mut random: std.Tape) {
+    let money = draw_money(mut random)
+    let .Some(count) = Parts.check(1 + random.pick(40)) else { assert false; return }
+    let parts = money.split(count)
+    assert parts.len() == count
+    assert Money.sum(parts) == money
+    for part in parts {
+        let gap = parts[0].cents - part.cents
+        assert gap >= -1 && gap <= 1
+    }
+}
+
+test "both sides of any transfer cancel out" (seed: u64, mut random: std.Tape) {
+    let .Some(cents) = Positive.check(1 + random.pick(1_000_000)) else { assert false; return }
+    let moved = transfer(usd(cents)).from(account("a")).to(account("b"))
+    assert Money.sum([entry.money for entry in moved.entries()]) == Money.zero()
+}
+
+test "random transfers never create or destroy money" (seed: u64, mut random: std.Tape) {
+    let names: Vec<str> = ["bank", "ana", "bob"]
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        migrate()?
+        for name in names { account<Brl>(name).open(name == "bank")? }
+        for i in 0..12 {
+            let .Some(cents) = Positive.check(1 + random.pick(100)) else { assert false; return }
+            let from = random.pick(3)
+            let to = random.pick(3)
+            let moved = transfer(brl(cents)).from(account(names[from])).to(account(names[to]))
+            try { let _ = moved.post("key ${random.pick(8)}")? } catch {
+                LedgerError.SameAccount | LedgerError.InsufficientFunds | LedgerError.KeyReused => {}
+                _ => ?
+            }
+        }
+        let total: i64 = 0
+        for row in accounts()? {
+            total += row.cents
+            assert row.overdraft || row.cents >= 0
+        }
+        assert total == 0
+        assert unbalanced()? == 0
+    }
+}

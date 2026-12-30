@@ -1,0 +1,32 @@
+namespace money_ledger
+
+@derive(Eq)
+pub struct Account<C> { name: str }
+
+pub struct Draft<C> { amount: Amount<C> }
+pub struct Outgoing<C> { amount: Amount<C>, payer: str }
+
+@derive(Eq)
+pub struct Transfer<C> { amount: Amount<C>, payer: str, payee: str }
+
+pub struct Entry<C> { account: str, money: Money<C> }
+
+pub fn account<C>(name: str) -> Account<C> { Account<C> { name: name.clone() } }
+
+pub fn transfer<C>(amount: Amount<C>) -> Draft<C> { Draft<C> { amount } }
+
+pub fn Draft.from<C>(draft: Draft<C>, payer: Account<C>) -> Outgoing<C> {
+    Outgoing<C> { amount: draft.amount, payer: payer.name.clone() }
+}
+
+pub fn Outgoing.to<C>(outgoing: Outgoing<C>, payee: Account<C>) -> Transfer<C> {
+    Transfer<C> { amount: outgoing.amount, payer: outgoing.payer.clone(), payee: payee.name.clone() }
+}
+
+pub fn Transfer.entries<C>(t: Transfer<C>) -> Vec<Entry<C>> {
+    let money = t.amount.money()
+    [
+        Entry<C> { account: t.payer.clone(), money: money.negate() },
+        Entry<C> { account: t.payee.clone(), money },
+    ]
+}

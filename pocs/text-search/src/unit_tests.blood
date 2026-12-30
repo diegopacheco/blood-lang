@@ -1,0 +1,37 @@
+namespace text_search
+
+test "words ignore case and punctuation, and keep accents and numbers" {
+    assert std.text.join(words("Hello, WORLD! São Paulo-2026"), "|") == "hello|world|são|paulo|2026"
+    assert words(" .,;\n").is_empty()
+}
+
+test "a rare word counts more than a word that every file has" {
+    let index = Index.new()
+    index.add("a.txt", count_words("the cat"))
+    index.add("b.txt", count_words("the dog"))
+    index.add("c.txt", count_words("the dog"))
+    let hits = index.search("the cat")
+    assert hits.len() == 3
+    assert hits[0].path == "a.txt"
+}
+
+test "of two files with the same matches, the shorter one comes first" {
+    let index = Index.new()
+    index.add("long.txt", count_words("blood is a language with many many other words"))
+    index.add("short.txt", count_words("blood language"))
+    assert index.search("blood")[0].path == "short.txt"
+}
+
+test "repeating a word in the query changes nothing, and an unknown word finds nothing" {
+    let index = Index.new()
+    index.add("a.txt", count_words("blood language"))
+    assert index.search("blood blood BLOOD") == index.search("blood")
+    assert index.search("ghost").is_empty()
+    assert Index.new().search("blood").is_empty()
+}
+
+test "the shown line is the first one with a whole matching word" {
+    let (number, line) = first_match("bloody\n  my Blood line\nblood again", "blood")
+    assert number == 2
+    assert line == "my Blood line"
+}

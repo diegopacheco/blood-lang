@@ -1,0 +1,6 @@
+Package {
+    name: "text-search"
+    version: "0.1.0"
+    entry: "text_search.main"
+    toolchain: "0.0.26"
+}

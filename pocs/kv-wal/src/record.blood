@@ -1,0 +1,83 @@
+namespace kv_wal
+
+const HEADER: u64 = 8
+const SET: u8 = 1
+const DELETE: u8 = 2
+
+@derive(Eq, Show)
+pub enum Change {
+    Set { key: str, value: str }
+    Delete { key: str }
+}
+
+pub struct Replay { changes: Vec<Change>, valid: u64 }
+
+fn push_text(mut out: std.bytes.Bytes, text: str) {
+    out.push_u32_le(text.len().to_u32())
+    out.push_str(text)
+}
+
+fn payload(change: Change) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    match change {
+        .Set { key, value } => {
+            out.push_byte(SET)
+            push_text(mut out, key)
+            push_text(mut out, value)
+        }
+        .Delete { key } => {
+            out.push_byte(DELETE)
+            push_text(mut out, key)
+        }
+    }
+    out
+}
+
+pub fn encode(change: Change) -> std.bytes.Bytes {
+    let body = payload(change)
+    let out = std.bytes.Bytes.with_capacity(HEADER + body.len())
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(std.hash.crc32c(body.view_of()))
+    out.push_bytes(body.view_of())
+    out
+}
+
+fn read_text(mut from: std.bytes.Reader) -> Option<str> {
+    let size = from.u32_le()?
+    let raw = from.take(size.to_u64())?
+    match try std.bytes.to_str(raw) { .Ok(text) => .Some(text), .Err(_) => .None }
+}
+
+fn read_change(body: [u8]) -> Option<Change> {
+    let from = std.bytes.Reader.new(body)
+    let kind = from.u8()?
+    let key = read_text(mut from)?
+    let change = if kind == SET {
+        Change.Set { key, value: read_text(mut from)? }
+    } else if kind == DELETE {
+        Change.Delete { key }
+    } else {
+        return .None
+    }
+    if from.remaining() == 0 { .Some(change) } else { .None }
+}
+
+fn read_record(mut from: std.bytes.Reader) -> Option<Change> {
+    let size = from.u32_le()?
+    let sum = from.u32_le()?
+    let body = from.take(size.to_u64())?
+    if std.hash.crc32c(body) != sum { return .None }
+    read_change(body)
+}
+
+pub fn replay(log: [u8]) -> Replay {
+    let changes: Vec<Change> = []
+    let from = std.bytes.Reader.new(log)
+    let valid: u64 = 0
+    while true {
+        let .Some(change) = read_record(mut from) else { break }
+        changes.push(change)
+        valid = from.pos()
+    }
+    Replay { changes, valid }
+}

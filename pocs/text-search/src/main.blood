@@ -1,0 +1,49 @@
+namespace text_search
+
+const USAGE: str = "usage: cli.sh FOLDER WORDS...
+  prints the 10 files that match the words best, with the first line that has one of them"
+const SHOWN: u64 = 10
+
+@derive(Copy)
+pub struct Usage {}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn millis_since(start: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - start) / 1_000_000 }
+
+fn text_of(sources: Vec<Source>, path: str) -> str {
+    for source in sources { if source.path == path { return source.text.clone() } }
+    ""
+}
+
+fn run(args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Usage } {
+    if args.contains("--help") { return say(USAGE)? }
+    if args.len() < 2 { fail Usage {} }
+    let query = std.text.join(args.slice(1, args.len()), " ")
+    let reading = std.sys.Clock.now()
+    let folder = read_folder(args[0])?
+    let read_ms = millis_since(reading)
+    let indexing = std.sys.Clock.now()
+    let index = build(folder.sources)
+    let index_ms = millis_since(indexing)
+    let searching = std.sys.Clock.now()
+    let hits = index.search(query)
+    let search_us = (std.sys.Clock.now() - searching) / 1_000
+    say("${index.documents.len()} files read in $read_ms ms, ${folder.skipped} skipped")?
+    say("${index.total} words, ${index.terms.len()} different, indexed in $index_ms ms")?
+    say("${hits.len()} files match, found in $search_us us")?
+    for i in 0..std.num.min(hits.len(), SHOWN) {
+        let (number, line) = first_match(text_of(folder.sources, hits[i].path), query)
+        say("${std.text.fmt_f64_fixed(hits[i].score, 2)} ${hits[i].path}:$number: ${std.text.escape_term_hazards(line)}")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try { provide { std.tasks.PoolTasks } { run(std.os.args())? }; 0 } catch {
+        Usage {} => { std.sys.Stdio.eprintln(USAGE); 2 }
+        e => { std.sys.Stdio.eprintln("error: $e"); 1 }
+    }
+}

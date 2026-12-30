@@ -1,0 +1,39 @@
+namespace lru_cache
+
+test "a full cache drops the key that was read least recently, not the oldest one" {
+    provide { std.sys.Clock.Fixed } {
+        let cache: Cache<str, u64> = Cache.new(2, std.time.seconds(1))
+        cache.put("ana", 1)
+        cache.put("bob", 2)
+        let _ = cache.get("ana")
+        cache.put("cy", 3)
+        let bob = cache.get("bob")
+        let ana = cache.get("ana")
+        let size = cache.len()
+        let stats = cache.close()
+        assert bob == .None
+        assert ana == .Some(1)
+        assert size == 2
+        assert stats == Stats { hits: 2, misses: 1 }
+    }
+}
+
+test "a value lives until its time is up, and writing it again restarts the time" {
+    provide { std.sys.Clock.Test } {
+        let cache: Cache<str, u64> = Cache.new(2, std.time.millis(100))
+        cache.put("ana", 1)
+        std.sys.Clock.Test.advance(std.time.millis(99))
+        let before = cache.get("ana")
+        cache.put("ana", 2)
+        std.sys.Clock.Test.advance(std.time.millis(99))
+        let renewed = cache.get("ana")
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        let after = cache.get("ana")
+        let size = cache.len()
+        let _ = cache.close()
+        assert before == .Some(1)
+        assert renewed == .Some(2)
+        assert after == .None
+        assert size == 0
+    }
+}

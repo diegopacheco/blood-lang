@@ -1,0 +1,2 @@
+
+fn wrong(alice: Account<Usd>, carla: Account<Brl>) -> Transfer<Usd> { transfer(usd(100)).from(alice).to(carla) }

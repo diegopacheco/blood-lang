@@ -1,0 +1,55 @@
+namespace job_queue
+
+@derive(Copy, Eq, Show)
+pub enum Status { Waiting, Running, Done, Dead }
+
+pub fn Status.text(s: Status) -> str {
+    match s {
+        .Waiting => "waiting"
+        .Running => "running"
+        .Done => "done"
+        .Dead => "dead"
+    }
+}
+
+impl sql.ToVal for Status {
+    fn to_val(v: Self) -> sql.Val fails { sql.Error } { sql.Val.Text(v.text()) }
+}
+
+impl sql.FromVal for Status {
+    fn from_val(v: sql.Val) -> Self fails { sql.Error } {
+        let .Some(name) = v.as_str() else { fail sql.Error.Decode }
+        let all: Vec<Status> = [.Waiting, .Running, .Done, .Dead]
+        for status in all { if status.text() == name { return status } }
+        fail sql.Error.Decode
+    }
+}
+
+@derive(sql.Row, Eq, Show)
+pub struct Job {
+    id: i64
+    command: str
+    status: Status
+    attempts: i64
+    max_attempts: i64
+    run_at: i64
+    lease_until: i64
+    last_error: str
+}
+
+@derive(Eq, Show)
+pub enum Outcome { Succeeded, Failed { reason: str } }
+
+const FIRST_DELAY_MS: i64 = 1_000
+const LONGEST_DELAY_MS: i64 = 3_600_000
+
+pub fn retry_delay(attempts: i64) -> i64
+    requires attempts >= 1
+    ensures { delay => delay >= FIRST_DELAY_MS && delay <= LONGEST_DELAY_MS } {
+    let delay = FIRST_DELAY_MS
+    for _ in 1..attempts {
+        if delay >= LONGEST_DELAY_MS { break }
+        delay *= 2
+    }
+    std.num.min(delay, LONGEST_DELAY_MS)
+}

@@ -1,0 +1,25 @@
+namespace money_ledger
+
+test "money prints with its sign, two decimals and its currency" {
+    assert Money<Usd> { cents: 123_405 }.text() == "1234.05 USD"
+    assert Money<Brl> { cents: -7 }.text() == "-0.07 BRL"
+}
+
+test "converting rounds to the closest cent" {
+    let rate = Rate<Usd, Brl> { millionths: 5_255_000 }
+    assert usd(100).convert(rate)?.text() == "5.26 BRL"
+    assert usd(1_000).convert(rate)?.text() == "52.55 BRL"
+}
+
+test "a conversion that does not fit fails instead of wrapping" {
+    let rate = Rate<Usd, Brl> { millionths: 1_000_000_000_000 }
+    assert (try usd(1_000_000_000_000).convert(rate)) is .Err(_)
+}
+
+test "typed amounts are read exactly, and anything unclear is refused" {
+    assert parse_decimal("12.34", 2)? == 1_234
+    assert parse_decimal("12.3", 2)? == 1_230
+    assert parse_decimal("12", 2)? == 1_200
+    let wrong: Vec<str> = ["", ".5", "1.", "1.234", "-1", "0", "0.00", "1e3", "1,50", "99999999999999999999"]
+    for text in wrong { assert (try parse_decimal(text, 2)) is .Err(_) }
+}

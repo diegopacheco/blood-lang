@@ -1,0 +1,17 @@
+namespace job_queue
+
+test "each retry waits twice as long, up to one hour" {
+    let doubling: Vec<i64> = [1_000, 2_000, 4_000, 8_000]
+    for i in 0..doubling.len() { assert retry_delay(i.to_i64() + 1) == doubling[i] }
+    assert retry_delay(12) == 2_048_000
+    assert retry_delay(13) == 3_600_000
+    assert retry_delay(1_000_000) == 3_600_000
+}
+
+test "only exit code 0 counts as success, and a timeout never does" {
+    let ok = std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+    assert outcome_of(ok, 50) == .Succeeded
+    assert outcome_of(std.sys.Output { timed_out: true, ..ok.clone() }, 50) == .Failed("stopped after 50 ms")
+    assert outcome_of(std.sys.Output { status: .Code(3), stderr: "no host\n", ..ok.clone() }, 50) == .Failed("exit 3 no host")
+    assert outcome_of(std.sys.Output { status: .Signal(9), ..ok }, 50) == .Failed("stopped by signal 9")
+}

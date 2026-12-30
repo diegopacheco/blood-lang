@@ -1,0 +1,84 @@
+namespace lru_cache
+
+const NONE: u32 = 4_294_967_295
+
+pub type Capacity = u64 where self >= 1 && self <= 100_000_000
+
+struct Node<K, V> { key: K, value: V, expires_at: u64, newer: u32, older: u32 }
+
+pub struct Lru<K, V> {
+    capacity: Capacity
+    ttl_ns: u64
+    slots: Map<K, u32>
+    nodes: Vec<Node<K, V>>
+    newest: u32
+    oldest: u32
+}
+
+pub fn Lru.new<K, V>(capacity: Capacity, ttl_ns: u64) -> Lru<K, V> {
+    Lru<K, V> { capacity, ttl_ns, slots: Map.new(), nodes: [], newest: NONE, oldest: NONE }
+}
+
+pub fn Lru.len<K, V>(c: Lru<K, V>) -> u64 { c.nodes.len() }
+
+fn Lru.unlink<K, V>(mut c: Lru<K, V>, at: u32) {
+    let newer = c.nodes[at.to_u64()].newer
+    let older = c.nodes[at.to_u64()].older
+    if newer == NONE { c.newest = older } else { c.nodes[newer.to_u64()].older = older }
+    if older == NONE { c.oldest = newer } else { c.nodes[older.to_u64()].newer = newer }
+}
+
+fn Lru.link_newest<K, V>(mut c: Lru<K, V>, at: u32) {
+    let second = c.newest
+    c.nodes[at.to_u64()].newer = NONE
+    c.nodes[at.to_u64()].older = second
+    if second == NONE { c.oldest = at } else { c.nodes[second.to_u64()].newer = at }
+    c.newest = at
+}
+
+fn Lru.drop_slot<K: std.Eq + std.Hash + std.Clone + std.Storable, V: std.Storable>(mut c: Lru<K, V>, at: u32) {
+    c.unlink(at)
+    let _ = c.slots.remove(c.nodes[at.to_u64()].key)
+    let last = (c.nodes.len() - 1).to_u32()
+    if at != last {
+        let newer = c.nodes[last.to_u64()].newer
+        let older = c.nodes[last.to_u64()].older
+        if newer == NONE { c.newest = at } else { c.nodes[newer.to_u64()].older = at }
+        if older == NONE { c.oldest = at } else { c.nodes[older.to_u64()].newer = at }
+        c.slots.insert(c.nodes[last.to_u64()].key.clone(), at)
+    }
+    let _ = try c.nodes.swap_remove(at.to_u64())
+}
+
+pub fn Lru.get<K: std.Eq + std.Hash + std.Clone + std.Storable, V: std.Clone + std.Storable>(mut c: Lru<K, V>, key: K, now: u64) -> Option<V> {
+    let .Some(at) = c.slots.lookup(key) else { return .None }
+    if now >= c.nodes[at.to_u64()].expires_at {
+        c.drop_slot(at)
+        return .None
+    }
+    c.unlink(at)
+    c.link_newest(at)
+    .Some(c.nodes[at.to_u64()].value.clone())
+}
+
+pub fn Lru.put<K: std.Eq + std.Hash + std.Clone + std.Storable, V: std.Storable>(mut c: Lru<K, V>, move key: K, move value: V, now: u64) {
+    let expires_at = now.saturating_add(c.ttl_ns)
+    if c.slots.lookup(key) is .Some(at) {
+        c.nodes[at.to_u64()].value = value
+        c.nodes[at.to_u64()].expires_at = expires_at
+        c.unlink(at)
+        c.link_newest(at)
+        return
+    }
+    if c.nodes.len() == c.capacity { c.drop_slot(c.oldest) }
+    let at = c.nodes.len().to_u32()
+    c.nodes.push(Node<K, V> { key: key.clone(), value, expires_at, newer: NONE, older: NONE })
+    c.slots.insert(key, at)
+    c.link_newest(at)
+}
+
+pub fn Lru.remove<K: std.Eq + std.Hash + std.Clone + std.Storable, V: std.Storable>(mut c: Lru<K, V>, key: K) -> bool {
+    let .Some(at) = c.slots.lookup(key) else { return false }
+    c.drop_slot(at)
+    true
+}

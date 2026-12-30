@@ -1,0 +1,23 @@
+namespace text_search
+
+test "a folder is read with its subfolders, without hidden, binary or huge files" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/docs/deep")?
+        std.sys.Fs.make_dir_all("/docs/.git")?
+        std.sys.write_text("/docs/a.txt", "red apple")?
+        std.sys.write_text("/docs/deep/b.txt", "green apple")?
+        std.sys.write_text("/docs/.git/c.txt", "apple")?
+        std.sys.Fs.write("/docs/image.png", b"apple\xff\xfe")?
+        std.sys.Fs.write("/docs/data.bin", b"apple\x00")?
+        std.sys.Fs.write("/docs/huge.txt", Vec.filled<u8>(LARGEST + 1, 'a'))?
+        let folder = read_folder("/docs")?
+        assert folder.skipped == 3
+        let hits = build(folder.sources).search("apple")
+        assert hits.len() == 2
+        assert build(folder.sources).search("green")[0].path == "/docs/deep/b.txt"
+    }
+}
+
+test "a folder that does not exist is an error, not an empty result" {
+    provide { std.sys.MemFs } { assert (try read_folder("/nowhere")) is .Err(_) }
+}

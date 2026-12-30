@@ -1,0 +1,7 @@
+Package {
+    name: "lru-cache"
+    version: "0.1.0"
+    entry: "lru_cache.main"
+    toolchain: "0.0.26"
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

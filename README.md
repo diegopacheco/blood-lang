@@ -7,10 +7,11 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 ## How it works
 
 1. Each folder under `pocs/` is an independent Blood package: `src/` has the code and the tests, `scripts/` has the scripts, `package.blood` has the manifest.
-2. `build.sh` runs `blood check`, then `blood test`, then `blood build`. A failing test stops the build.
+2. The first 15 pocs have `build.sh` and `run.sh`. `build.sh` runs `blood check`, then `blood test`, then `blood build`. A failing test stops the build.
 3. The native binary goes to `bin/app`, which git ignores.
 4. `run.sh` runs the binary and builds it first when it is missing.
 5. `rest-sqlite` and `tui-memory` also have `stop.sh`, which stops the process that `run.sh` recorded in `.run/app.pid`.
+6. `kv-wal`, `job-queue`, `money-ledger`, `text-search` and `lru-cache` have their own README, with `setup.sh`, `build-all.sh`, `cli.sh`, `test-all.sh` and one script per kind of test.
 
 ## Architecture
 
@@ -39,13 +40,18 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 | [http-api](pocs/http-api) | `@derive(http.Api)` builds the router and a typed client from a service |
 | [rest-sqlite](pocs/rest-sqlite) | A REST service with controller, service and dao layers that stores tasks in a SQLite file |
 | [tui-memory](pocs/tui-memory) | A full-screen memory game for the terminal, played with the keyboard or the mouse |
+| [kv-wal](pocs/kv-wal) | A key-value store with a write-ahead log that loses nothing when the power is cut at any disk operation |
+| [job-queue](pocs/job-queue) | Shell commands queued in SQLite, with growing waits between attempts, timeouts and dead jobs |
+| [money-ledger](pocs/money-ledger) | Money as an algebra, transfers as a small language, and a compiler that refuses to mix currencies |
+| [text-search](pocs/text-search) | Indexes a folder on many threads and prints the best matching files first |
+| [lru-cache](pocs/lru-cache) | A cache shared by threads, with proof that what they see fits one order of calls |
 
 ## Stack
 
 - Blood 0.0.26: pinned in each `package.blood`, because the language has no backward compatibility before 1.0.
-- `verify`: Blood's own model checker, used by `model-checking` and `property-codec`.
+- `verify`: Blood's own model checker, used by `model-checking`, `property-codec` and the tests of `lru-cache`.
 - `http`: Blood's own HTTP server and client, used by `http-api` and `rest-sqlite`.
-- `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, used by `rest-sqlite`, so no C library is needed.
+- `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, used by `rest-sqlite`, `job-queue` and `money-ledger`, so no C library is needed.
 - `tui`, `terminal` and `ui.tokens`: Blood's own terminal UI packages, used by `tui-memory`.
 - Clang 16 or newer: Blood needs it to build native binaries.
 - Bash: the build and run scripts.
@@ -88,7 +94,7 @@ curl localhost:8081/tasks
 - `model-checking` stores only the two door states, so the checker can visit every reachable state.
 - `rest-sqlite` tests swap the SQLite file for an in-memory database, and a database error answers 500 with the detail only in the log.
 - `tui-memory` keeps the rules in `src/game.blood` and the drawing in `src/screen.blood`. A wrong pair stays visible until the next pick, so the game needs no timer.
-- `http-api`, `rest-sqlite`, `tui-memory`, `model-checking` and `property-codec` commit `package.lock`, so dependencies are pinned by content.
+- `http-api`, `rest-sqlite`, `tui-memory`, `model-checking`, `property-codec`, `job-queue`, `money-ledger` and `lru-cache` commit `package.lock`, so dependencies are pinned by content.
 
 ## How to run the pocs and the tests
 
@@ -131,6 +137,13 @@ Build, test and run any poc:
 ```bash
 ./pocs/tui-memory/scripts/run.sh
 ./pocs/tui-memory/scripts/stop.sh
+```
+
+The five newer pocs use the same script names:
+
+```bash
+./pocs/kv-wal/scripts/test-all.sh
+./pocs/kv-wal/scripts/cli.sh crash-test
 ```
 
 Run only the tests of a poc:

@@ -1,0 +1,59 @@
+namespace lru_cache
+
+@derive(Copy)
+struct Plain { key: u64, value: u64, expires_at: u64 }
+
+fn Lru.keys<K: std.Clone, V>(c: Lru<K, V>) -> Vec<K> {
+    let out: Vec<K> = []
+    let at = c.newest
+    while at != NONE {
+        out.push(c.nodes[at.to_u64()].key.clone())
+        at = c.nodes[at.to_u64()].older
+    }
+    out
+}
+
+fn plain_get(mut all: Vec<Plain>, key: u64, now: u64) -> Option<u64> fails { std.NotFound } {
+    let .Some(at) = all.find_index({ item => item.key == key }) else { return .None }
+    let item = all.remove(at)?
+    if now >= item.expires_at { return .None }
+    let value = item.value
+    all.push(item)
+    .Some(value)
+}
+
+fn plain_put(mut all: Vec<Plain>, capacity: u64, move item: Plain) fails { std.NotFound } {
+    if all.find_index({ other => other.key == item.key }) is .Some(at) {
+        let _ = all.remove(at)?
+    } else if all.len() == capacity {
+        let _ = all.remove(0)?
+    }
+    all.push(item)
+}
+
+test "the fast cache always agrees with a slow and obvious one" (seed: u64, mut random: std.Tape) {
+    let .Some(capacity) = Capacity.check(1 + random.pick(4)) else { assert false; return }
+    let ttl: u64 = 1 + random.pick(30)
+    let fast: Lru<u64, u64> = Lru.new(capacity, ttl)
+    let slow: Vec<Plain> = []
+    let now: u64 = 0
+    for step in 0..80 {
+        now += random.pick(4)
+        let key = random.pick(7)
+        let action = random.pick(5)
+        if action == 0 {
+            let at = slow.find_index { item => item.key == key }
+            assert fast.remove(key) == at.is_some()
+            if at is .Some(found) { let _ = slow.remove(found)? }
+        } else if action <= 2 {
+            fast.put(key, step, now)
+            plain_put(mut slow, capacity, Plain { key, value: step, expires_at: now + ttl })?
+        } else {
+            assert fast.get(key, now) == plain_get(mut slow, key, now)?
+        }
+        let order = slow.map { item => item.key }
+        order.reverse()
+        assert fast.keys() == order
+        assert fast.len() <= capacity
+    }
+}

@@ -1,0 +1,2 @@
+
+fn wrong() -> Vec<Money<Usd>> { usd(100).money().split(0) }

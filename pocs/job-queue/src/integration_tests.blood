@@ -1,0 +1,105 @@
+namespace job_queue
+
+layer Report.Silent: Report {
+    fn settled(_job: Job, _outcome: Outcome) fails { std.sys.IoError } {}
+}
+
+layer Runner.FailsUntil(attempt: i64): Runner {
+    fn run(jobs: Vec<Job>) -> Vec<Outcome> fails { std.sys.IoError } {
+        [if job.attempts >= attempt { Outcome.Succeeded } else { Outcome.Failed { reason: "down" } } for job in jobs]
+    }
+}
+
+test "a job that fails twice succeeds on the third attempt, 3 seconds later" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory, Runner.FailsUntil(3), Report.Silent } {
+        migrate()?
+        let _ = enqueue("backup", 5)?
+        let started = now_ms()
+        work(WorkerOptions {})?
+        let job = all_jobs()?[0].clone()
+        assert job.status == .Done
+        assert job.attempts == 3
+        assert now_ms() - started >= 3_000
+        assert now_ms() - started < 3_100
+    }
+}
+
+test "a job that never succeeds is dead after its last attempt, and can be revived" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory, Runner.FailsUntil(100), Report.Silent } {
+        migrate()?
+        let id = enqueue("backup", 4)?.id
+        work(WorkerOptions {})?
+        let job = all_jobs()?[0].clone()
+        assert job.status == .Dead
+        assert job.attempts == 4
+        assert job.last_error == "down"
+        assert revive(id)?
+        assert !revive(id)?
+        assert all_jobs()?[0].status == .Waiting
+    }
+}
+
+test "two workers never get the same job" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        migrate()?
+        for i in 0..5 { let _ = enqueue("job $i", 1)? }
+        let first = claim(3, 60_000)?
+        let second = claim(3, 60_000)?
+        assert first.len() == 3
+        assert second.len() == 2
+        for job in second { assert !first.any { other => other.id == job.id } }
+    }
+}
+
+test "a job waiting for its retry is not handed out early" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        migrate()?
+        let _ = enqueue("backup", 2)?
+        assert settle(claim(1, 60_000)?[0], .Failed("down"))?
+        assert claim(1, 60_000)?.is_empty()
+        std.sys.Clock.Test.advance(std.time.millis(1_000))
+        assert claim(1, 60_000)?.len() == 1
+    }
+}
+
+test "when a worker dies, another one takes the job, and the late answer is ignored" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        migrate()?
+        let _ = enqueue("backup", 3)?
+        let lost = claim(1, 60_000)?
+        assert claim(1, 60_000)?.is_empty()
+        std.sys.Clock.Test.advance(std.time.millis(60_000))
+        let taken = claim(1, 60_000)?
+        assert taken[0].attempts == 2
+        assert !settle(lost[0], .Failed("late"))?
+        assert settle(taken[0], .Succeeded)?
+        assert all_jobs()?[0].status == .Done
+    }
+}
+
+test "a job that kills its worker every time ends up dead instead of looping forever" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        migrate()?
+        let _ = enqueue("crash", 2)?
+        for _ in 0..2 {
+            assert claim(1, 1_000)?.len() == 1
+            std.sys.Clock.Test.advance(std.time.millis(1_000))
+        }
+        assert claim(1, 1_000)?.is_empty()
+        assert all_jobs()?[0].status == .Dead
+        assert next_due()? == .None
+    }
+}
+
+test "real shell commands succeed, fail and time out side by side" {
+    provide { std.sys.Host, sql.sqlite.Memory, Runner.Shell(300), Report.Silent } {
+        migrate()?
+        let commands: Vec<str> = ["true", "echo broken >&2; exit 7", "sleep 5"]
+        for command in commands { let _ = enqueue(command, 1)? }
+        work(WorkerOptions { timeout_ms: 300 })?
+        let jobs = all_jobs()?
+        assert jobs[0].status == .Done
+        assert jobs[1].last_error == "exit 7 broken"
+        assert jobs[2].last_error == "stopped after 300 ms"
+    }
+}

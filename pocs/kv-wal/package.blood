@@ -1,0 +1,6 @@
+Package {
+    name: "kv-wal"
+    version: "0.1.0"
+    entry: "kv_wal.main"
+    toolchain: "0.0.26"
+}

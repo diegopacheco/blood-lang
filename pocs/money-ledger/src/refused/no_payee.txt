@@ -1,0 +1,2 @@
+
+fn wrong(alice: Account<Usd>) -> Vec<Entry<Usd>> { transfer(usd(100)).from(alice).entries() }

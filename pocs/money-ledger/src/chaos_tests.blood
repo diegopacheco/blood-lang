@@ -1,0 +1,50 @@
+namespace money_ledger
+
+const FILE: str = "/ledger.db"
+
+fn prepare() needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, LedgerError } {
+    provide { sql.sqlite.Open(FILE, .{}) } {
+        migrate()?
+        account<Usd>("bank").open(true)?
+        account<Usd>("alice").open(false)?
+    }
+}
+
+fn send_five() -> i64 needs { std.sys.Fs, std.sys.Clock } {
+    let confirmed: i64 = 0
+    let _: Option<()> = try {
+        provide { sql.sqlite.Open(FILE, .{}) } {
+            for i in 0..5 {
+                let _ = transfer(usd(100)).from(account("bank")).to(account("alice")).post("key $i")?
+                confirmed += 1
+            }
+        }
+    }
+    confirmed
+}
+
+test "a power cut in the middle of a transfer never leaves half of it, and never loses a confirmed one" {
+    let failures: u64 = 0
+    let point: u64 = 1
+    while true {
+        let confirmed: i64 = 0
+        for seed in 0..2 {
+            provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test } {
+                prepare()?
+                std.sim.Disk.faults(.{ eio_at: point, space: 0 })
+                confirmed = send_five()
+                std.sim.Disk.faults(.{ eio_at: 0, space: 0 })
+                std.sim.Disk.crash(seed)
+                provide { sql.sqlite.Open(FILE, .{}) } {
+                    let alice = account<Usd>("alice").balance()?
+                    assert unbalanced()? == 0
+                    assert alice.cents == confirmed * 100 || alice.cents == (confirmed + 1) * 100
+                }
+                if confirmed < 5 { failures += 1 }
+            }
+        }
+        if confirmed == 5 && failures > 0 { break }
+        point += 1
+    }
+    assert failures > 20
+}

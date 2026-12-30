@@ -1,0 +1,76 @@
+namespace lru_cache
+
+const USAGE: str = "usage: cli.sh COMMAND
+  tour                       show which key leaves a cache of 2, and how a value expires
+  bench THREADS CAPACITY     read 1000 keys from many threads and print hits and speed"
+const READS: u64 = 200_000
+const KEYS: u64 = 1_000
+
+@derive(Copy)
+pub struct Usage {}
+
+@derive(Copy)
+pub struct BenchResult { stats: Stats, size: u64, elapsed_ns: u64 }
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn show(found: Option<str>) -> str {
+    match found { .Some(value) => value.clone(), .None => "nothing" }
+}
+
+fn tour() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let cache: Cache<str, str> = Cache.new(2, std.time.millis(50))
+    defer { let _ = cache.close() }
+    cache.put("ana", "1")
+    cache.put("bob", "2")
+    say("read ana: ${show(cache.get("ana"))}")?
+    cache.put("cy", "3")
+    say("cy came in, so bob left because it was read least recently: ${show(cache.get("bob"))}")?
+    say("ana is still here: ${show(cache.get("ana"))}")?
+    say("cy is removed by hand: ${cache.remove("cy")}")?
+    std.sys.Clock.sleep(std.time.millis(60))
+    say("60 ms later ana expired: ${show(cache.get("ana"))}")?
+}
+
+fn next_random(seed: u64) -> u64 { std.hash.wyhash(b"lru", seed) }
+
+fn read_through(cache: Cache<u64, u64>, client: u64, reads: u64) needs { std.sys.Clock } {
+    let seed = client * 1_000_003
+    for _ in 0..reads {
+        seed = next_random(seed)
+        let key = std.num.min(seed % KEYS, (seed / KEYS) % KEYS)
+        if cache.get(key).is_none() { cache.put(key, key * key) }
+    }
+}
+
+pub fn bench(threads: u64, capacity: Capacity, reads: u64) -> BenchResult
+    needs { std.tasks.Tasks, std.sys.Clock } requires threads >= 1 {
+    let cache: Cache<u64, u64> = Cache.new(capacity, std.time.seconds(60))
+    let started = std.sys.Clock.now()
+    std.tasks.for_n_unordered(threads, threads) { client => read_through(cache, client, reads / threads) }
+    let elapsed_ns = std.sys.Clock.now() - started
+    let size = cache.len()
+    BenchResult { stats: cache.close(), size, elapsed_ns }
+}
+
+fn run(args: Vec<str>) needs { std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, Usage } {
+    if args.contains("--help") { return say(USAGE)? }
+    if args.len() == 1 && args[0] == "tour" { return tour()? }
+    if args.len() != 3 || args[0] != "bench" { fail Usage {} }
+    let threads = std.num.parse_u64(args[1]) ?? 0
+    let capacity = Capacity.check(std.num.parse_u64(args[2]) ?? 0) ?? fail Usage {}
+    if threads < 1 || threads > 64 { fail Usage {} }
+    let result = bench(threads, capacity, READS)
+    let total = result.stats.hits + result.stats.misses
+    say("$total reads from $threads threads, ${result.stats.hits * 100 / total} percent found in the cache, ${result.size} keys kept")?
+    say("${total * 1_000 / std.num.max(result.elapsed_ns / 1_000_000, 1)} reads per second")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    try { provide { std.tasks.PoolTasks } { run(std.os.args())? }; 0 } catch {
+        Usage {} => { std.sys.Stdio.eprintln(USAGE); 2 }
+        e => { std.sys.Stdio.eprintln("error: $e"); 1 }
+    }
+}

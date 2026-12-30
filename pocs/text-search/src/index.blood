@@ -1,0 +1,80 @@
+namespace text_search
+
+const SATURATION: f64 = 1.2
+const LENGTH_WEIGHT: f64 = 0.75
+
+pub struct Source { path: str, text: str }
+
+pub struct Document { path: str, total: u64 }
+
+@derive(Copy, std.SoA)
+pub struct Posting { document: u32, count: u32 }
+
+pub struct Index { documents: Vec<Document>, terms: Map<str, Posting.SoA>, total: u64 }
+
+@derive(Eq, Show)
+pub struct Hit { path: str, score: f64 }
+
+pub fn Index.new() -> Index { Index { documents: [], terms: Map.new(), total: 0 } }
+
+pub fn Index.add(mut index: Index, path: str, words: WordCount) {
+    let document = index.documents.len().to_u32()
+    index.documents.push(Document { path: path.clone(), total: words.total })
+    index.total += words.total
+    words.counts.for_each { word, count =>
+        let at = index.terms.ensure(word.clone(), Posting.SoA.with_capacity(1))
+        index.terms.with_value_mut(at) { mut postings => postings.push(Posting { document, count }) }
+    }
+}
+
+pub fn weight(count: u32, length: u64, average: f64, documents: u64, matching: u64) -> f64 {
+    let rare = std.f64.ln(1.0 + (documents.to_f64() - matching.to_f64() + 0.5) / (matching.to_f64() + 0.5))
+    let n = count.to_f64()
+    let size = 1.0 - LENGTH_WEIGHT + LENGTH_WEIGHT * length.to_f64() / average
+    rare * n * (SATURATION + 1.0) / (n + SATURATION * size)
+}
+
+pub fn query_words(query: str) -> Vec<str> {
+    let out = words(query)
+    out.sort()
+    out.dedup()
+    out
+}
+
+pub fn best_first(mut hits: Vec<Hit>) {
+    hits.sort_by { a, b =>
+        if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { a.path.cmp(b.path) }
+    }
+}
+
+pub fn Index.search(index: Index, query: str) -> Vec<Hit> {
+    let scores = Vec.filled<f64>(index.documents.len(), 0.0)
+    let average = index.total.to_f64() / std.num.max(index.documents.len(), 1).to_f64()
+    for word in query_words(query) {
+        if index.terms.get_view(word) is .Some(postings) {
+            for i in 0..postings.len() {
+                let document = postings.document[i].to_u64()
+                scores[document] = scores[document] + weight(
+                    postings.count[i],
+                    index.documents[document].total,
+                    average,
+                    index.documents.len(),
+                    postings.len(),
+                )
+            }
+        }
+    }
+    let hits: Vec<Hit> = []
+    for i in 0..scores.len() {
+        if scores[i] > 0.0 { hits.push(Hit { path: index.documents[i].path.clone(), score: scores[i] }) }
+    }
+    best_first(mut hits)
+    hits
+}
+
+pub fn build(sources: Vec<Source>) -> Index needs { std.tasks.Tasks } {
+    let counted = std.tasks.par_map(sources, { source => count_words(source.text) })
+    let index = Index.new()
+    for i in 0..sources.len() { index.add(sources[i].path, counted[i]) }
+    index
+}

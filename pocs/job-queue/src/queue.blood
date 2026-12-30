@@ -1,0 +1,73 @@
+namespace job_queue
+
+const TABLE: str = "CREATE TABLE jobs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    command TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL,
+    max_attempts INTEGER NOT NULL,
+    run_at INTEGER NOT NULL,
+    lease_until INTEGER NOT NULL,
+    last_error TEXT NOT NULL
+)"
+const INDEX: str = "CREATE INDEX jobs_due ON jobs(status, run_at)"
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([
+        sql.Migration { version: 1, name: "create_jobs", up: TABLE },
+        sql.Migration { version: 2, name: "index_due_jobs", up: INDEX },
+    ])?
+}
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+pub fn enqueue(command: str, max_attempts: i64) -> Job
+    needs { sql.Db, std.sys.Clock } fails { sql.Error }
+    requires max_attempts >= 1 {
+    sql"INSERT INTO jobs(command, status, attempts, max_attempts, run_at, lease_until, last_error)
+        VALUES($command, 'waiting', 0, $max_attempts, ${now_ms()}, 0, '')
+        RETURNING id, command, status, attempts, max_attempts, run_at, lease_until, last_error".returning_one<Job>()?
+}
+
+pub fn all_jobs() -> Vec<Job> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, command, status, attempts, max_attempts, run_at, lease_until, last_error
+        FROM jobs ORDER BY id".query_as<Job>()?
+}
+
+pub fn claim(limit: i64, lease_ms: i64) -> Vec<Job> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"UPDATE jobs SET status = 'dead', last_error = 'the worker stopped during the last attempt'
+            WHERE status = 'running' AND lease_until <= $now AND attempts >= max_attempts")?
+        tx.returning_all<Job>(sql"UPDATE jobs SET status = 'running', attempts = attempts + 1, lease_until = ${now + lease_ms}
+            WHERE id IN (
+                SELECT id FROM jobs
+                WHERE (status = 'waiting' AND run_at <= $now) OR (status = 'running' AND lease_until <= $now)
+                ORDER BY run_at, id LIMIT $limit
+            )
+            RETURNING id, command, status, attempts, max_attempts, run_at, lease_until, last_error")?
+    }?
+}
+
+pub fn settle(job: Job, outcome: Outcome) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let (status, run_at, reason) = match outcome {
+        .Succeeded => (Status.Done, job.run_at, "")
+        .Failed { reason } => if job.attempts >= job.max_attempts {
+            (Status.Dead, job.run_at, reason.clone())
+        } else {
+            (Status.Waiting, now_ms() + retry_delay(job.attempts), reason.clone())
+        }
+    }
+    sql"UPDATE jobs SET status = ${status.text()}, run_at = $run_at, last_error = $reason
+        WHERE id = ${job.id} AND status = 'running' AND attempts = ${job.attempts}".exec()? == 1
+}
+
+pub fn revive(id: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"UPDATE jobs SET status = 'waiting', attempts = 0, run_at = ${now_ms()}
+        WHERE id = $id AND status = 'dead'".exec()? == 1
+}
+
+pub fn next_due() -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT MIN(CASE status WHEN 'running' THEN lease_until ELSE run_at END)
+        FROM jobs WHERE status IN ('waiting', 'running')".scalar<Option<i64>>()?
+}

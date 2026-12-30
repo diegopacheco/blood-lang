@@ -1,0 +1,96 @@
+namespace lru_cache
+
+const ROOM: u64 = 2
+
+@derive(Copy, Eq, Show)
+enum Op { Put { key: u64, value: u64 }, Get { key: u64, found: Option<u64> } }
+
+@derive(Copy, Eq, Hash, Show)
+struct Pair { key: u64, value: u64 }
+
+@derive(Copy)
+struct SmallCache {}
+
+impl verify.Model<Vec<Pair>, Op> for SmallCache {
+    fn init(m: Self, mut out: Vec<Vec<Pair>>) { out.push([]) }
+
+    fn actions(m: Self, s: Vec<Pair>, mut out: Vec<Op>) {}
+
+    fn step(m: Self, s: Vec<Pair>, a: Op) -> Option<Vec<Pair>> {
+        let next = s.clone()
+        match a {
+            .Put { key, value } => {
+                next.retain { pair => pair.key != key }
+                if next.len() == ROOM { let _ = try next.remove(0) }
+                next.push(Pair { key, value })
+            }
+            .Get { key, found } => {
+                let at = s.find_index { pair => pair.key == key }
+                let value: Option<u64> = match at { .Some(i) => .Some(s[i].value), .None => .None }
+                if value != found { return .None }
+                if at is .Some(i) {
+                    next.retain { pair => pair.key != key }
+                    next.push(s[i])
+                }
+            }
+        }
+        .Some(next)
+    }
+}
+
+impl verify.Named<Op> for SmallCache {
+    fn action_name(m: Self, a: Op) -> str { "$a" }
+}
+
+fn judge(move calls: Vec<verify.Call<Op>>) -> verify.Proof<verify.Call<Op>> {
+    verify.spec<SmallCache, Vec<Pair>, Op>(SmallCache {}).try_linearizable(calls, .{ name: "cache" })
+}
+
+fn client_calls(cache: Cache<u64, u64>, ticks: std.sync.Atomic<u64>, client: u64, round: u64) -> Vec<verify.Call<Op>>
+    needs { std.sys.Clock } {
+    let calls: Vec<verify.Call<Op>> = []
+    for i in 0..8 {
+        let key = (client + i * round) % 3
+        let invoked = ticks.fetch_add(1, .SeqCst)
+        let op = if (client + i) % 2 == 0 {
+            let value = client * 100 + i
+            cache.put(key, value)
+            Op.Put { key, value }
+        } else {
+            Op.Get { key, found: cache.get(key) }
+        }
+        let returned = ticks.fetch_add(1, .SeqCst)
+        calls.push(verify.Call.completed(client.to_u16(), invoked, returned, 0, op))
+    }
+    calls
+}
+
+test "what 4 threads see can always be explained by one order of calls" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        for round in 0..50 {
+            let cache: Cache<u64, u64> = Cache.new(2, std.time.seconds(1))
+            let ticks = std.sync.Atomic.new(0u64)
+            let seen = std.tasks.for_n_bounded(4, 4) { client => client_calls(cache, ticks, client, round) }
+            let _ = cache.close()
+            let calls: Vec<verify.Call<Op>> = []
+            for part in move seen { for call in move part { calls.push(call) } }
+            judge(calls).assert_ok()
+        }
+    }
+}
+
+test "the judge refuses a history where a read misses a value that was already written" {
+    let calls: Vec<verify.Call<Op>> = [
+        verify.Call.completed(0, 0, 1, 0, Op.Put { key: 1, value: 7 }),
+        verify.Call.completed(1, 2, 3, 0, Op.Get { key: 1, found: .None }),
+    ]
+    judge(calls).assert_violated()
+}
+
+test "no read is lost when many threads count hits and misses" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let result = bench(8, 100, 8_000)
+        assert result.stats.hits + result.stats.misses == 8_000
+        assert result.stats.hits > 0
+    }
+}

@@ -1,0 +1,51 @@
+namespace text_search
+
+const VOCABULARY: [str; 6] = ["red", "green", "blue", "cat", "dog", "the"]
+
+fn draw_text(mut random: std.Tape, longest: u64) -> str {
+    let out = ""
+    for _ in 0..random.pick(longest) {
+        out.push(VOCABULARY[random.pick(6)])
+        out.push(if random.pick(4) == 0 { ".\n" } else { " " })
+    }
+    out
+}
+
+fn times(text: str, word: str) -> u32 { words(text).count { other => other == word }.to_u32() }
+
+fn slow_search(sources: Vec<Source>, query: str) -> Vec<Hit> {
+    let total: u64 = 0
+    for source in sources { total += words(source.text).len() }
+    let average = total.to_f64() / std.num.max(sources.len(), 1).to_f64()
+    let hits: Vec<Hit> = []
+    for source in sources {
+        let score = 0.0
+        for word in query_words(query) {
+            let matching = sources.count { other => times(other.text, word) > 0 }
+            let count = times(source.text, word)
+            if count > 0 { score += weight(count, words(source.text).len(), average, sources.len(), matching) }
+        }
+        if score > 0.0 { hits.push(Hit { path: source.path.clone(), score }) }
+    }
+    best_first(mut hits)
+    hits
+}
+
+test "the index finds the same files in the same order as reading everything again" (seed: u64, mut random: std.Tape) {
+    let sources: Vec<Source> = []
+    for i in 0..random.pick(8) { sources.push(Source { path: "$i.txt", text: draw_text(mut random, 20) }) }
+    let query = draw_text(mut random, 4)
+    let index = Index.new()
+    for source in sources { index.add(source.path, count_words(source.text)) }
+    assert index.search(query) == slow_search(sources, query)
+}
+
+test "indexing on many threads gives the same answers as on one" (seed: u64, mut random: std.Tape) {
+    let sources: Vec<Source> = []
+    for i in 0..40 { sources.push(Source { path: "$i.txt", text: draw_text(mut random, 200) }) }
+    let index = Index.new()
+    for source in sources { index.add(source.path, count_words(source.text)) }
+    provide { std.tasks.PoolTasks } {
+        for word in VOCABULARY { assert build(sources).search(word) == index.search(word) }
+    }
+}

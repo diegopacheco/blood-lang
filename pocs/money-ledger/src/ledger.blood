@@ -1,0 +1,114 @@
+namespace money_ledger
+
+const ACCOUNTS: str = "CREATE TABLE accounts(
+    name TEXT PRIMARY KEY,
+    currency TEXT NOT NULL,
+    overdraft INTEGER NOT NULL
+)"
+const TRANSFERS: str = "CREATE TABLE transfers(
+    key TEXT PRIMARY KEY,
+    payer TEXT NOT NULL REFERENCES accounts(name),
+    payee TEXT NOT NULL REFERENCES accounts(name),
+    currency TEXT NOT NULL,
+    cents INTEGER NOT NULL CHECK(cents > 0),
+    posted_at INTEGER NOT NULL
+)"
+const ENTRIES: str = "CREATE TABLE entries(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL REFERENCES transfers(key),
+    account TEXT NOT NULL REFERENCES accounts(name),
+    cents INTEGER NOT NULL
+)"
+const ENTRIES_INDEX: str = "CREATE INDEX entries_account ON entries(account)"
+
+@derive(Eq, Show)
+pub enum LedgerError {
+    NoAccount { name: str }
+    WrongCurrency { name: str }
+    AccountExists
+    SameAccount
+    InsufficientFunds
+    KeyReused
+}
+
+@derive(Copy, Eq, Show)
+pub enum Posted { Now, Before }
+
+@derive(sql.Row, Eq, Show)
+pub struct AccountRow { name: str, currency: str, overdraft: bool, cents: i64 }
+
+@derive(sql.Row, Eq, Show)
+pub struct TransferRow { payer: str, payee: str, currency: str, cents: i64 }
+
+@derive(sql.Row, Eq, Show)
+pub struct EntryRow { key: str, cents: i64 }
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([
+        sql.Migration { version: 1, name: "create_accounts", up: ACCOUNTS },
+        sql.Migration { version: 2, name: "create_transfers", up: TRANSFERS },
+        sql.Migration { version: 3, name: "create_entries", up: ENTRIES },
+        sql.Migration { version: 4, name: "index_entries", up: ENTRIES_INDEX },
+    ])?
+}
+
+pub fn Account.open<C: Currency>(account: Account<C>, overdraft: bool)
+    needs { sql.Db } fails { sql.Error, LedgerError } {
+    let added = sql"INSERT INTO accounts(name, currency, overdraft)
+        VALUES(${account.name}, ${C.code()}, $overdraft) ON CONFLICT(name) DO NOTHING".exec()?
+    if added == 0 { fail LedgerError.AccountExists }
+}
+
+fn load_account(tx: sql.Tx, name: str) -> AccountRow needs { sql.Db } fails { sql.Error, LedgerError } {
+    let found = tx.query_opt<AccountRow>(sql"SELECT a.name, a.currency, a.overdraft, COALESCE(SUM(e.cents), 0) AS cents
+        FROM accounts a LEFT JOIN entries e ON e.account = a.name WHERE a.name = $name GROUP BY a.name")?
+    found ?? fail LedgerError.NoAccount { name: name.clone() }
+}
+
+pub fn Transfer.post<C: Currency>(t: Transfer<C>, key: str) -> Posted
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, LedgerError } {
+    if t.payer == t.payee { fail LedgerError.SameAccount }
+    let wanted = TransferRow { payer: t.payer.clone(), payee: t.payee.clone(), currency: C.code(), cents: t.amount.money().cents }
+    let at = std.sys.Clock.wall().ns / 1_000_000
+    sql.tx_write { mut tx =>
+        let earlier = tx.query_opt<TransferRow>(sql"SELECT payer, payee, currency, cents FROM transfers WHERE key = $key")?
+        if earlier is .Some(row) {
+            if row != wanted { fail LedgerError.KeyReused }
+            return Posted.Before
+        }
+        let payer = load_account(tx, t.payer)?
+        let payee = load_account(tx, t.payee)?
+        if payer.currency != wanted.currency { fail LedgerError.WrongCurrency { name: payer.name } }
+        if payee.currency != wanted.currency { fail LedgerError.WrongCurrency { name: payee.name } }
+        if !payer.overdraft && payer.cents < wanted.cents { fail LedgerError.InsufficientFunds }
+        let _ = tx.exec(sql"INSERT INTO transfers(key, payer, payee, currency, cents, posted_at)
+            VALUES($key, ${wanted.payer}, ${wanted.payee}, ${wanted.currency}, ${wanted.cents}, $at)")?
+        for entry in t.entries() {
+            let _ = tx.exec(sql"INSERT INTO entries(key, account, cents) VALUES($key, ${entry.account}, ${entry.money.cents})")?
+        }
+        Posted.Now
+    }?
+}
+
+pub fn accounts() -> Vec<AccountRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT a.name, a.currency, a.overdraft, COALESCE(SUM(e.cents), 0) AS cents
+        FROM accounts a LEFT JOIN entries e ON e.account = a.name GROUP BY a.name ORDER BY a.name".query_as<AccountRow>()?
+}
+
+pub fn Account.balance<C: Currency>(account: Account<C>) -> Money<C>
+    needs { sql.Db } fails { sql.Error, LedgerError } {
+    let row = sql.tx { mut tx => load_account(tx, account.name)? }?
+    if row.currency != C.code() { fail LedgerError.WrongCurrency { name: row.name } }
+    Money<C> { cents: row.cents }
+}
+
+pub fn history(name: str) -> Vec<EntryRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT key, cents FROM entries WHERE account = $name ORDER BY id".query_as<EntryRow>()?
+}
+
+pub fn unbalanced() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COUNT(*) FROM (
+        SELECT t.key FROM transfers t LEFT JOIN entries e ON e.key = t.key
+        GROUP BY t.key HAVING COUNT(e.id) <> 2 OR SUM(e.cents) <> 0 OR MAX(e.cents) <> t.cents
+    )".scalar<i64>()?
+}

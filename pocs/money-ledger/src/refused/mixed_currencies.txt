@@ -1,0 +1,2 @@
+
+fn wrong() -> Money<Usd> { usd(100).money().add(brl(100).money()) }

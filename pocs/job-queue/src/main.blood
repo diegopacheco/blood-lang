@@ -1,0 +1,79 @@
+namespace job_queue
+
+const DATABASE: str = "data/jobs.db"
+const USAGE: str = "usage: cli.sh COMMAND
+  add COMMAND [ATTEMPTS]   queue a shell command, tried 5 times unless told otherwise
+  work [TIMEOUT_MS]        run every job until each one is done or dead
+  list                     print every job
+  retry ID                 give a dead job a new set of attempts"
+
+@derive(Copy)
+pub struct Usage {}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+pub layer Report.Print: Report needs { std.sys.Stdio } {
+    fn settled(job: Job, outcome: Outcome) fails { std.sys.IoError } {
+        match outcome {
+            .Succeeded => say("job ${job.id} done on attempt ${job.attempts}: ${job.command}")?
+            .Failed { reason } => if job.attempts >= job.max_attempts {
+                say("job ${job.id} dead after ${job.attempts} attempts: $reason")?
+            } else {
+                say("job ${job.id} failed attempt ${job.attempts}, next in ${retry_delay(job.attempts)} ms: $reason")?
+            }
+        }
+    }
+}
+
+fn positive(text: str) -> i64 fails { Usage } {
+    let n = std.num.parse_i64(text) ?? 0
+    if n < 1 || n > 1_000_000_000 { fail Usage {} }
+    n
+}
+
+fn run(args: Vec<str>) -> u8
+    needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Stdio }
+    fails { sql.Error, std.sys.IoError, Usage } {
+    if args.contains("--help") {
+        say(USAGE)?
+        return 0
+    }
+    if args.is_empty() { fail Usage {} }
+    let command = args[0].clone()
+    if command == "add" && (args.len() == 2 || args.len() == 3) {
+        let attempts = if args.len() == 3 { positive(args[2])? } else { 5 }
+        say("job ${enqueue(args[1], attempts)?.id} queued")?
+    } else if command == "work" && args.len() <= 2 {
+        let timeout_ms = if args.len() == 2 { positive(args[1])? } else { 30_000 }
+        provide { Runner.Shell(timeout_ms), Report.Print } { work(WorkerOptions { timeout_ms })? }
+    } else if command == "list" && args.len() == 1 {
+        for job in all_jobs()? {
+            let reason = if job.last_error.is_empty() { "" } else { " (${job.last_error})" }
+            say("${job.id} ${job.status.text()} ${job.attempts}/${job.max_attempts} ${job.command}$reason")?
+        }
+    } else if command == "retry" && args.len() == 2 {
+        if !revive(positive(args[1])?)? { say("job ${args[1]} is not dead")?; return 1 }
+        say("job ${args[1]} queued again")?
+    } else {
+        fail Usage {}
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Fs.make_dir_all("data")?
+            provide { sql.sqlite.Open(DATABASE, .{}) } {
+                migrate()?
+                run(std.os.args())?
+            }
+        } catch {
+            Usage {} => { std.sys.Stdio.eprintln(USAGE); 2 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("error: $path: $kind"); 1 }
+            e => { std.sys.Stdio.eprintln("error: $e"); 1 }
+        }
+    }
+}

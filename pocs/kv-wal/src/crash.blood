@@ -1,0 +1,74 @@
+namespace kv_wal
+
+@derive(Copy)
+pub struct CrashReport { points: u64, crashes: u64, recovered: u64, lost: u64 }
+
+const LOG: str = "/kv.log"
+const SEEDS: u64 = 16
+
+fn step(mut store: Store, at: u64) needs { std.sys.Fs } fails { std.sys.IoError, StoreError } {
+    match at {
+        0 => store.set("ana", "1")?
+        1 => store.set("bob", "2")?
+        2 => store.set("ana", "3")?
+        3 => { let _ = store.delete("bob")? }
+        4 => store.compact()?
+        _ => store.set("cy", "4")?
+    }
+}
+
+fn expected(steps: u64) -> Map<str, str> {
+    let entries: Map<str, str> = Map.new()
+    if steps >= 1 { entries.insert("ana", "1") }
+    if steps >= 2 { entries.insert("bob", "2") }
+    if steps >= 3 { entries.insert("ana", "3") }
+    if steps >= 4 { let _ = entries.remove("bob") }
+    if steps >= 6 { entries.insert("cy", "4") }
+    entries
+}
+
+const STEPS: u64 = 6
+
+fn same(a: Map<str, str>, b: Map<str, str>) -> bool {
+    let equal = a.len() == b.len()
+    a.for_each { key, value => if b.lookup(key) != .Some(value.clone()) { equal = false } }
+    equal
+}
+
+fn confirmed_before_failure() -> u64 needs { std.sys.Fs } {
+    let store = match try Store.open(LOG) { .Ok(opened) => opened, .Err(_) => return 0 }
+    let confirmed: u64 = 0
+    while confirmed < STEPS {
+        let done: Option<()> = try step(mut store, confirmed)
+        if done.is_none() { break }
+        confirmed += 1
+    }
+    store.close()
+    confirmed
+}
+
+pub fn crash_everywhere() -> CrashReport fails { std.sys.IoError } {
+    let report = CrashReport { points: 0, crashes: 0, recovered: 0, lost: 0 }
+    let finished = false
+    while !finished {
+        report.points += 1
+        for seed in 0..SEEDS {
+            provide { std.sim.SimDisk, std.sys.SimFs } {
+                std.sim.Disk.faults(.{ eio_at: report.points, space: 0 })
+                let confirmed = confirmed_before_failure()
+                finished = confirmed == STEPS
+                std.sim.Disk.crash(seed)
+                std.sim.Disk.faults(.{ eio_at: 0, space: 0 })
+                let store = Store.open(LOG)?
+                report.crashes += 1
+                if same(store.entries, expected(confirmed)) || same(store.entries, expected(confirmed + 1)) {
+                    report.recovered += 1
+                } else {
+                    report.lost += 1
+                }
+                store.close()
+            }
+        }
+    }
+    report
+}

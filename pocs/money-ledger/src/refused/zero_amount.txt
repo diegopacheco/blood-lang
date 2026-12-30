@@ -1,0 +1,2 @@
+
+fn wrong() -> Amount<Usd> { usd(0) }

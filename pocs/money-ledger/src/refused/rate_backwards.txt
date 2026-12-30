@@ -1,0 +1,2 @@
+
+fn wrong(rate: Rate<Usd, Brl>) -> Money<Usd> fails { std.Overflow } { brl(100).convert(rate)? }

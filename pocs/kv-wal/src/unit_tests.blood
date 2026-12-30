@@ -1,0 +1,60 @@
+namespace kv_wal
+
+test "a value written before closing is there after opening again" {
+    provide { std.sys.MemFs } {
+        with_store("/kv.log") { mut store =>
+            store.set("ana", "1")?
+            store.set("ana", "2")?
+            store.set("bob", "3")?
+            assert store.delete("bob")?
+        }?
+        with_store("/kv.log") { mut store =>
+            assert store.get("ana") == .Some("2")
+            assert store.get("bob") == .None
+        }?
+    }
+}
+
+test "deleting a missing key writes nothing" {
+    provide { std.sys.MemFs } {
+        with_store("/kv.log") { mut store =>
+            assert !store.delete("ghost")?
+            assert store.size == 0
+        }?
+    }
+}
+
+test "compacting keeps the live values, and later writes still land in the log" {
+    provide { std.sys.MemFs } {
+        with_store("/kv.log") { mut store =>
+            for i in 0..50 { store.set("counter", "$i")? }
+            let before = store.size
+            store.compact()?
+            assert store.size < before / 10
+            store.set("later", "yes")?
+        }?
+        with_store("/kv.log") { mut store =>
+            assert store.get("counter") == .Some("49")
+            assert store.get("later") == .Some("yes")
+        }?
+    }
+}
+
+test "a torn tail is cut off, so the next write is not lost behind it" {
+    provide { std.sys.MemFs } {
+        with_store("/kv.log") { mut store => store.set("ana", "1")? }?
+        let log = std.bytes.Bytes.from_vec(std.sys.Fs.read("/kv.log")?)
+        let torn = encode(Change.Set { key: "bob", value: "2" })
+        log.push_bytes(torn.view_of()[0..torn.len() - 1])
+        std.sys.Fs.write("/kv.log", log.into_vec())?
+        with_store("/kv.log") { mut store =>
+            assert store.dropped == torn.len() - 1
+            store.set("cy", "3")?
+        }?
+        with_store("/kv.log") { mut store =>
+            assert store.get("ana") == .Some("1")
+            assert store.get("bob") == .None
+            assert store.get("cy") == .Some("3")
+        }?
+    }
+}

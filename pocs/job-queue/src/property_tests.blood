@@ -1,0 +1,27 @@
+namespace job_queue
+
+layer Runner.Scripted(wins_at: Vec<i64>): Runner {
+    fn run(jobs: Vec<Job>) -> Vec<Outcome> fails { std.sys.IoError } {
+        [if job.attempts >= wins_at[job.id.to_u64() - 1] { Outcome.Succeeded } else { Outcome.Failed { reason: "down" } } for job in jobs]
+    }
+}
+
+test "every job ends done or dead, with exactly the attempts it needed" (seed: u64, mut random: std.Tape) {
+    let wins_at: Vec<i64> = []
+    let allowed: Vec<i64> = []
+    for _ in 0..=random.pick(8) {
+        wins_at.push(1 + random.pick(6).to_i64())
+        allowed.push(1 + random.pick(6).to_i64())
+    }
+    provide { std.sys.Clock.Test, sql.sqlite.Memory, Runner.Scripted(wins_at.clone()), Report.Silent } {
+        migrate()?
+        for max in allowed { let _ = enqueue("job", max)? }
+        work(WorkerOptions { parallel: 1 + random.pick(4) })?
+        let jobs = all_jobs()?
+        for i in 0..jobs.len() {
+            let wins = wins_at[i] <= allowed[i]
+            assert jobs[i].status == (if wins { Status.Done } else { Status.Dead })
+            assert jobs[i].attempts == std.num.min(wins_at[i], allowed[i])
+        }
+    }
+}

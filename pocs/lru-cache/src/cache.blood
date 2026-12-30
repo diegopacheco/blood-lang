@@ -1,0 +1,40 @@
+namespace lru_cache
+
+@derive(Copy, Eq, Show)
+pub struct Stats { hits: u64, misses: u64 }
+
+struct State<K, V> { lru: Lru<K, V>, stats: Stats }
+
+pub linear struct Cache<K, V> { state: std.sync.Mutex<State<K, V>> }
+
+pub fn Cache.new<K: std.Portable + std.Storable, V: std.Portable + std.Storable>(capacity: Capacity, ttl: std.time.Duration) -> Cache<K, V> {
+    let state = State<K, V> { lru: Lru.new(capacity, std.num.max(ttl.ns, 0).to_u64()), stats: Stats { hits: 0, misses: 0 } }
+    Cache<K, V> { state: std.sync.Mutex.new(move state) }
+}
+
+pub fn Cache.close<K: std.Portable + std.Storable, V: std.Portable + std.Storable>(move c: Cache<K, V>) -> Stats {
+    let Cache { state } = move c
+    std.sync.Mutex.into_inner(move state).stats
+}
+
+pub fn Cache.get<K: std.Eq + std.Hash + std.Clone + std.Portable + std.Storable, V: std.Clone + std.Portable + std.Storable>(c: Cache<K, V>, key: K) -> Option<V>
+    needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.state.with { mut state =>
+        let found = state.lru.get(key, now)
+        if found.is_some() { state.stats.hits += 1 } else { state.stats.misses += 1 }
+        found
+    }
+}
+
+pub fn Cache.put<K: std.Eq + std.Hash + std.Clone + std.Portable + std.Storable, V: std.Clone + std.Portable + std.Storable>(c: Cache<K, V>, move key: K, move value: V)
+    needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.state.with { mut state => state.lru.put(key, value, now) }
+}
+
+pub fn Cache.remove<K: std.Eq + std.Hash + std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable>(c: Cache<K, V>, key: K) -> bool {
+    c.state.with { mut state => state.lru.remove(key) }
+}
+
+pub fn Cache.len<K: std.Portable + std.Storable, V: std.Portable + std.Storable>(c: Cache<K, V>) -> u64 { c.state.with { mut state => state.lru.len() } }
