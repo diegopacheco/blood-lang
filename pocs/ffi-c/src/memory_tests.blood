@@ -1,0 +1,55 @@
+namespace ffi_c
+
+fn fill(mut counter: words.Counter, amount: u64) needs { words.CWords } fails { words.WordsError } {
+    for i in 0..amount { counter.add("word$i")? }
+}
+
+fn whole_life(amount: u64) -> i64 needs { words.CWords } fails { words.WordsError } {
+    let counter = words.Counter.open()?
+    defer counter.close()
+    fill(mut counter, amount)?
+    let top = counter.top(5)?
+    defer top.close()
+    words.live_blocks()
+}
+
+test "closing gives every C block back, also after the table grew" {
+    provide { words.CWords } {
+        assert whole_life(1000)? > 2000
+        assert words.live_blocks() == 0
+    }
+}
+
+test "when C runs out of memory at any allocation, Blood gets an error and nothing leaks" {
+    provide { words.CWords } {
+        let failures: u64 = 0
+        for allowed in 0..200 {
+            words.CWords.fail_after(allowed.to_i64())
+            let result = try whole_life(70)
+            words.CWords.fail_after(-1)
+            assert words.live_blocks() == 0
+            if result is .Err(problem) {
+                assert problem == words.WordsError.NoMemory
+                failures += 1
+            }
+        }
+        assert failures > 140
+        assert failures < 200
+    }
+}
+
+test "a failed add keeps the words that were already counted" {
+    provide { words.CWords } {
+        let counter = words.Counter.open()?
+        defer counter.close()
+        counter.add("kept")?
+        words.CWords.fail_after(1)
+        let refused = try counter.add("lost")
+        words.CWords.fail_after(-1)
+        assert refused == .Err(words.WordsError.NoMemory)
+        assert counter.count("kept") == 1
+        assert counter.count("lost") == 0
+        assert counter.total() == 1
+        assert counter.unique() == 1
+    }
+}

@@ -1,0 +1,39 @@
+namespace ffi_c
+
+test "words are counted without case or punctuation, most used first and ties by name" {
+    provide { words.CWords } {
+        let counter = words.Counter.open()?
+        defer counter.close()
+        count_text(mut counter, "The cat, the DOG. The end: café Café")?
+        assert counter.total() == 8
+        assert counter.unique() == 5
+        assert counter.count("the") == 3
+        assert counter.count("bird") == 0
+        let top = counter.top(3)?
+        defer top.close()
+        assert top.ranked()? == [
+            words.Ranked { word: "the", count: 3 }
+            words.Ranked { word: "café", count: 2 }
+            words.Ranked { word: "cat", count: 1 }
+        ]
+    }
+}
+
+test "an empty counter has an empty top" {
+    provide { words.CWords } {
+        let counter = words.Counter.open()?
+        defer counter.close()
+        let top = counter.top(10)?
+        defer top.close()
+        assert top.ranked()?.is_empty()
+    }
+}
+
+test "an empty word is refused and changes nothing" {
+    provide { words.CWords } {
+        let counter = words.Counter.open()?
+        defer counter.close()
+        assert (try counter.add("")) == .Err(words.WordsError.EmptyWord)
+        assert counter.total() == 0
+    }
+}

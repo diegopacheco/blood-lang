@@ -1,0 +1,23 @@
+namespace ffi_c
+
+test "the C table always agrees with a Blood map" (seed: u64, mut random: std.Tape) {
+    provide { words.CWords } {
+        let expected: Map<str, u64> = Map.new()
+        let counter = words.Counter.open()?
+        defer counter.close()
+        let added = random.pick(400)
+        for _ in 0..added {
+            let word = "${random.pick(150)}${random.utf8(2)}"
+            counter.add(word)?
+            expected.insert(word.clone(), (expected.lookup(word) ?? 0) + 1)
+        }
+        assert counter.total() == added
+        assert counter.unique() == expected.len()
+        let top = counter.top(std.u64.MAX)?
+        defer top.close()
+        let ranked = top.ranked()?
+        assert ranked.len() == expected.len()
+        for row in ranked { assert expected.lookup(row.word) == .Some(row.count) }
+        for i in 1..std.num.max(ranked.len(), 1) { assert ranked[i - 1].count >= ranked[i].count }
+    }
+}

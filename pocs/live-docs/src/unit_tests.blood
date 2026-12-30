@@ -1,0 +1,47 @@
+namespace live_docs
+
+test "a mermaid block becomes a drawing and other code stays code" {
+    let html = md.to_html("```mermaid\nflowchart LR\nA[Start] --> B[End]\n```\n\n```rust\nlet x = 1\n```")
+    let drawn = draw_diagrams(html)
+    assert drawn.problems.is_empty()
+    assert drawn.html.contains("<svg")
+    assert drawn.html.contains("Start")
+    assert !drawn.html.contains("language-mermaid")
+    assert drawn.html.contains("language-rust")
+}
+
+test "a broken diagram is shown with its reason and the rest of the page survives" {
+    let drawn = draw_diagrams(md.to_html("before\n\n```mermaid\nnonsense <b>\n```\n\nafter"))
+    assert drawn.problems.len() == 1
+    assert drawn.html.contains("before")
+    assert drawn.html.contains("after")
+    assert drawn.html.contains("nonsense &lt;b&gt;")
+}
+
+test "links between Markdown files point to the pages, and other links do not change" {
+    let html = link_pages(md.to_html("[a](guide/a.md) [b](b.md#part) [c](https://site.org/c.md) [d](d.txt)"))
+    assert html.contains("href=\"guide/a.html\"")
+    assert html.contains("href=\"b.html#part\"")
+    assert html.contains("href=\"https://site.org/c.md\"")
+    assert html.contains("href=\"d.txt\"")
+}
+
+test "a script inside Markdown is never run, in the text or in the title" {
+    let text = "# <script>alert(1)</script>\n\n<script>alert(2)</script>\n\n[x](javascript:alert)"
+    let pages: Vec<Page> = [Page { path: "a.md", title: title_of("a.md", text), text: text.clone() }]
+    let html = layout(pages, "a.md", pages[0].title, draw_diagrams(link_pages(md.to_html(text))).html, false)
+    assert !html.contains("<script")
+    assert !html.contains("javascript:")
+}
+
+test "the title is the first heading, not a hash inside code, and the file name when there is none" {
+    assert title_of("a.md", "```\n# no\n```\n\n# **Real** title") == "Real title"
+    assert title_of("notes/b.md", "text") == "notes/b"
+}
+
+test "a page in a subfolder links back to the root" {
+    let pages: Vec<Page> = [Page { path: "guide/my page.md", title: "P", text: "" }]
+    let html = layout(pages, "guide/my page.md", "P", "", false)
+    assert html.contains("href=\"../guide/my%20page.html\" aria-current")
+    assert html.contains("href=\"../index.html\"")
+}

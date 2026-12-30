@@ -1,0 +1,9 @@
+
+fn wrong() -> u64 needs { words.CWords } fails { words.WordsError, std.Malformed } {
+    let counter = words.Counter.open()?
+    let top = counter.top(3)?
+    counter.close()
+    let found = top.ranked()?.len()
+    top.close()
+    found
+}

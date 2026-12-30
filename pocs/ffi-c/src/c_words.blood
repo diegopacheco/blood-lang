@@ -1,0 +1,24 @@
+namespace words
+
+@repr(transparent) @derive(Copy)
+pub struct WordsPtr { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+pub struct TopPtr { priv raw: u64 }
+
+pub extern service CWords {
+    fn create() -> Option<WordsPtr> = "words_new"
+    fn free(words: WordsPtr) = "words_free"
+    fn add(words: WordsPtr, text: [u8]) -> i32 = "words_add"
+    fn total(words: WordsPtr) -> u64 = "words_total"
+    fn unique(words: WordsPtr) -> u64 = "words_unique"
+    fn count(words: WordsPtr, text: [u8]) -> u64 = "words_count"
+    fn top_create(words: WordsPtr, limit: u64) -> Option<TopPtr> = "words_top_new"
+    fn top_free(top: TopPtr) = "words_top_free"
+    fn top_len(top: TopPtr) -> u64 = "words_top_len"
+    fn top_count(top: TopPtr, index: u64) -> u64 = "words_top_count"
+    fn top_size(top: TopPtr, index: u64) -> u64 = "words_top_size"
+    fn top_copy(top: TopPtr, index: u64, mut out: [u8]) -> u64 = "words_top_copy"
+    fn live_blocks() -> i64 = "words_live_blocks"
+    fn fail_after(allocations: i64) = "words_fail_after"
+}

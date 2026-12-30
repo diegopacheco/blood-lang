@@ -11,7 +11,7 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 3. The native binary goes to `bin/app`, which git ignores.
 4. `run.sh` runs the binary and builds it first when it is missing.
 5. `rest-sqlite` and `tui-memory` also have `stop.sh`, which stops the process that `run.sh` recorded in `.run/app.pid`.
-6. `kv-wal`, `job-queue`, `money-ledger`, `text-search` and `lru-cache` have their own README, with `setup.sh`, `build-all.sh`, `cli.sh`, `test-all.sh` and one script per kind of test.
+6. `kv-wal`, `job-queue`, `money-ledger`, `text-search`, `lru-cache`, `ffi-c` and `live-docs` have their own README, with `setup.sh`, `build-all.sh`, `cli.sh`, `test-all.sh` and one script per kind of test.
 
 ## Architecture
 
@@ -45,6 +45,8 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 | [money-ledger](pocs/money-ledger) | Money as an algebra, transfers as a small language, and a compiler that refuses to mix currencies |
 | [text-search](pocs/text-search) | Indexes a folder on many threads and prints the best matching files first |
 | [lru-cache](pocs/lru-cache) | A cache shared by threads, with proof that what they see fits one order of calls |
+| [ffi-c](pocs/ffi-c) | A C library that owns its memory, behind types that refuse leaks, double frees and use after free |
+| [live-docs](pocs/live-docs) | Turns a Markdown folder into a site with drawn diagrams, and open pages reload after every save |
 
 ## Stack
 
@@ -53,6 +55,7 @@ Small, self-contained pocs written in [Blood](https://blood-lang.org/), a memory
 - `http`: Blood's own HTTP server and client, used by `http-api` and `rest-sqlite`.
 - `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, used by `rest-sqlite`, `job-queue` and `money-ledger`, so no C library is needed.
 - `tui`, `terminal` and `ui.tokens`: Blood's own terminal UI packages, used by `tui-memory`.
+- `md`, `mermaid` and `watch`: Blood's own Markdown, diagram and file watching packages, used by `live-docs`.
 - Clang 16 or newer: Blood needs it to build native binaries.
 - Bash: the build and run scripts.
 
@@ -94,7 +97,7 @@ curl localhost:8081/tasks
 - `model-checking` stores only the two door states, so the checker can visit every reachable state.
 - `rest-sqlite` tests swap the SQLite file for an in-memory database, and a database error answers 500 with the detail only in the log.
 - `tui-memory` keeps the rules in `src/game.blood` and the drawing in `src/screen.blood`. A wrong pair stays visible until the next pick, so the game needs no timer.
-- `http-api`, `rest-sqlite`, `tui-memory`, `model-checking`, `property-codec`, `job-queue`, `money-ledger` and `lru-cache` commit `package.lock`, so dependencies are pinned by content.
+- `http-api`, `rest-sqlite`, `tui-memory`, `model-checking`, `property-codec`, `job-queue`, `money-ledger`, `lru-cache` and `live-docs` commit `package.lock`, so dependencies are pinned by content.
 
 ## How to run the pocs and the tests
 
@@ -139,11 +142,13 @@ Build, test and run any poc:
 ./pocs/tui-memory/scripts/stop.sh
 ```
 
-The five newer pocs use the same script names:
+The seven newer pocs use the same script names:
 
 ```bash
 ./pocs/kv-wal/scripts/test-all.sh
 ./pocs/kv-wal/scripts/cli.sh crash-test
+./pocs/ffi-c/scripts/cli.sh README.md 5
+./pocs/live-docs/scripts/ui.sh
 ```
 
 Run only the tests of a poc:

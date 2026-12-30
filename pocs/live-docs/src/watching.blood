@@ -1,0 +1,44 @@
+namespace live_docs
+
+fn describe_report(report: Report) -> str {
+    "${report.pages} pages, ${report.written} files written, ${report.removed} removed"
+}
+
+pub fn show(report: Report, millis: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${describe_report(report)}, $millis ms\n")?
+    for problem in report.problems { std.sys.Stdio.eprintln("warning: ${std.text.escape_term_hazards(problem)}") }
+}
+
+pub fn build_and_show(dir: str, out: str, live: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    let report = build(dir, out, live)?
+    if live && (report.written > 0 || report.removed > 0) {
+        std.sys.Fs.write_atomic(std.path.join(out, VERSION), "liveDocs(\"$start\")")?
+    }
+    show(report, (std.sys.Clock.now() - start) / 1_000_000)?
+}
+
+pub fn changed(mut watcher: watch.Watch, wait_ms: u64) -> bool
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let events: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    let count = watcher.next_batch(mut events, wait_ms)?
+    count > 0 || watcher.take_overflow(mut lost) > 0
+}
+
+pub fn watch_docs(dir: str, out: str)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, NotAFolder } {
+    let watcher = watch.Watch.open(watch.Config.new())?
+    defer watcher.close()
+    if watcher.attach(dir).is_none() { fail NotAFolder {} }
+    build_and_show(dir, out, true)?
+    std.sys.Stdio.write_out("watching $dir, Ctrl-C stops\n")?
+    while true {
+        if changed(mut watcher, 60_000)? {
+            try { build_and_show(dir, out, true)? } catch {
+                std.sys.IoError { .. } => std.sys.Stdio.eprintln("warning: a file could not be read or written, waiting for the next save")
+            }
+        }
+    }
+}

@@ -1,0 +1,63 @@
+namespace ffi_c
+
+const USAGE: str = "usage: cli.sh FILE [HOW_MANY]
+  counts the words of a text file in C and prints the most used ones, 10 when HOW_MANY is missing"
+const SHOWN: u64 = 10
+
+@derive(Copy)
+pub struct Usage {}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn is_word_char(c: u32) -> bool {
+    c >= 128 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+pub fn count_text(mut counter: words.Counter, text: str) needs { words.CWords } fails { words.WordsError } {
+    let word = ""
+    let lower = std.text.lower(text)
+    for c in lower.chars() {
+        if is_word_char(c) {
+            word.push_scalar(c)
+        } else if !word.is_empty() {
+            counter.add(word)?
+            word.clear()
+        }
+    }
+    if !word.is_empty() { counter.add(word)? }
+}
+
+fn report(path: str, limit: u64)
+    needs { std.sys.Fs, std.sys.Stdio, words.CWords }
+    fails { std.sys.IoError, std.Malformed, words.WordsError } {
+    let text = std.sys.Fs.read_text(path)?
+    let counter = words.Counter.open()?
+    defer counter.close()
+    count_text(mut counter, text)?
+    let top = counter.top(limit)?
+    defer top.close()
+    say("${counter.total()} words, ${counter.unique()} different, ${words.live_blocks()} C blocks in use")?
+    for row in top.ranked()? { say("${row.count} ${std.text.escape_term_hazards(row.word)}")? }
+}
+
+fn run(args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Stdio, words.CWords }
+    fails { std.sys.IoError, std.Malformed, words.WordsError, Usage } {
+    if args.contains("--help") { return say(USAGE)? }
+    if args.is_empty() || args.len() > 2 { fail Usage {} }
+    let limit = if args.len() == 2 { (try std.num.parse_u64(args[1])).ok() ?? fail Usage {} } else { SHOWN }
+    report(args[0], limit)?
+    say("${words.live_blocks()} C blocks in use after closing")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { provide { words.CWords } { run(std.os.args())? }; 0 } catch {
+        Usage {} => { std.sys.Stdio.eprintln(USAGE); 2 }
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: the file cannot be read"); 1 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("error: the file is not UTF-8 text"); 1 }
+        words.WordsError.EmptyWord => { std.sys.Stdio.eprintln("error: a word was empty"); 1 }
+        words.WordsError.NoMemory => { std.sys.Stdio.eprintln("error: the C library has no memory left"); 1 }
+    }
+}

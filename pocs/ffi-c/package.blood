@@ -1,0 +1,14 @@
+Package {
+    name: "ffi-c"
+    version: "0.1.0"
+    entry: "ffi_c.main"
+    toolchain: "0.0.26"
+    ffi: Ffi {
+        symbols: ["words_*"]
+        common: Link {
+            c_sources: ["c/words.c"]
+            include_dirs: ["c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

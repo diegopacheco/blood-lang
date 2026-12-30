@@ -1,0 +1,6 @@
+
+fn wrong() -> u64 needs { words.CWords } fails { words.WordsError } {
+    let counter = words.Counter.open()?
+    counter.close()
+    counter.total()
+}

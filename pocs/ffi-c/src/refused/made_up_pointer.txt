@@ -1,0 +1,2 @@
+
+fn wrong() -> words.Counter { words.Counter { ptr: words.WordsPtr { raw: 42 } } }

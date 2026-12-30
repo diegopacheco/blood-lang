@@ -1,0 +1,58 @@
+namespace words
+
+@derive(Copy, Eq, Show)
+pub enum WordsError { EmptyWord, NoMemory }
+
+pub linear struct Counter { priv ptr: WordsPtr, priv changes: u64 }
+
+pub linear struct Top { priv ptr: TopPtr, priv owner: view Counter }
+
+@derive(Eq, Show)
+pub struct Ranked { word: str, count: u64 }
+
+pub fn Counter.open() -> Counter needs { CWords } fails { WordsError } {
+    let .Some(ptr) = CWords.create() else { fail WordsError.NoMemory }
+    Counter { ptr, changes: 0 }
+}
+
+pub fn Counter.close(move counter: Counter) needs { CWords } {
+    let Counter { ptr, .. } = move counter
+    CWords.free(ptr)
+}
+
+pub fn Counter.add(mut counter: Counter, word: str) needs { CWords } fails { WordsError } {
+    counter.changes += 1
+    match CWords.add(counter.ptr, word) {
+        0 => {}
+        1 => fail WordsError.EmptyWord
+        _ => fail WordsError.NoMemory
+    }
+}
+
+pub fn Counter.total(counter: Counter) -> u64 needs { CWords } { CWords.total(counter.ptr) }
+
+pub fn Counter.unique(counter: Counter) -> u64 needs { CWords } { CWords.unique(counter.ptr) }
+
+pub fn Counter.count(counter: Counter, word: str) -> u64 needs { CWords } { CWords.count(counter.ptr, word) }
+
+pub fn Counter.top(counter: Counter, limit: u64) -> Top needs { CWords } fails { WordsError } {
+    let .Some(ptr) = CWords.top_create(counter.ptr, limit) else { fail WordsError.NoMemory }
+    Top { ptr, owner: counter }
+}
+
+pub fn Top.close(move top: Top) needs { CWords } {
+    let Top { ptr, .. } = move top
+    CWords.top_free(ptr)
+}
+
+pub fn Top.ranked(top: Top) -> Vec<Ranked> needs { CWords } fails { std.Malformed } {
+    let out: Vec<Ranked> = []
+    for i in 0..CWords.top_len(top.ptr) {
+        let bytes = Vec.filled<u8>(CWords.top_size(top.ptr, i), 0)
+        let _ = CWords.top_copy(top.ptr, i, mut bytes)
+        out.push(Ranked { word: std.text.from_utf8(bytes)?, count: CWords.top_count(top.ptr, i) })
+    }
+    out
+}
+
+pub fn live_blocks() -> i64 needs { CWords } { CWords.live_blocks() }

@@ -1,0 +1,85 @@
+namespace live_docs
+
+const MANIFEST: str = ".live-docs.txt"
+const VERSION: str = ".live-docs.js"
+
+pub struct Report { pages: u64, written: u64, removed: u64, problems: Vec<str> }
+
+fn collect(dir: str, inside: str, mut found: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(std.path.join(dir, inside))?
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    let folders: Vec<str> = []
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let path = if inside.is_empty() { entry.name.clone() } else { "$inside/${entry.name}" }
+        match entry.kind {
+            .Dir => folders.push(path)
+            .File => found.push(path)
+            .Symlink | .Other => {}
+        }
+    }
+    for folder in folders { collect(dir, folder, mut found)? }
+}
+
+fn save(out: str, path: str, content: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let target = std.path.join(out, path)
+    if std.sys.Fs.exists(target)? && std.sys.Fs.read(target)?.view_of() == content { return false }
+    std.sys.Fs.make_dir_all((try std.path.parent(target)).ok() ?? out.clone())?
+    std.sys.Fs.write_atomic(target, content)?
+    true
+}
+
+fn remove_old(out: str, made: Set<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let manifest = std.path.join(out, MANIFEST)
+    let removed: u64 = 0
+    if std.sys.Fs.exists(manifest)? {
+        let old = (try std.sys.Fs.read_text(manifest)).ok() ?? ""
+        for path in old.lines() {
+            let target = std.path.join(out, path)
+            if made.contains(path) || path.split("/").contains("..") || !std.sys.Fs.exists(target)? { continue }
+            std.sys.Fs.remove(target)?
+            removed += 1
+        }
+    }
+    let _ = save(out, MANIFEST, std.text.join(made.items_view().to_vec(), "\n"))?
+    removed
+}
+
+pub fn build(dir: str, out: str, live: bool) -> Report needs { std.sys.Fs } fails { std.sys.IoError } {
+    let report = Report { pages: 0, written: 0, removed: 0, problems: [] }
+    let found: Vec<str> = []
+    collect(dir, "", mut found)?
+    let pages: Vec<Page> = []
+    for path in found.filter({ p => p.ends_with(".md") }) {
+        try {
+            let text = std.sys.Fs.read_text(std.path.join(dir, path))?
+            pages.push(Page { path: path.clone(), title: title_of(path, text), text })
+        } catch {
+            std.Malformed { .. } => report.problems.push("$path: not UTF-8 text, skipped")
+            std.sys.IoError { .. } => report.problems.push("$path: cannot be read, skipped")
+        }
+    }
+    report.pages = pages.len()
+    let made: Set<str> = Set.new()
+    for page in pages {
+        let drawn = draw_diagrams(link_pages(md.to_html(page.text)))
+        for problem in drawn.problems { report.problems.push("${page.path}: $problem") }
+        let output = output_of(page.path)
+        if save(out, output, layout(pages, page.path, page.title, drawn.html, live))? { report.written += 1 }
+        let _ = made.insert(output)
+    }
+    for path in found.filter({ p => !p.ends_with(".md") }) {
+        if made.contains(path) {
+            report.problems.push("$path: a page has the same name, skipped")
+            continue
+        }
+        if save(out, path, std.sys.Fs.read(std.path.join(dir, path))?)? { report.written += 1 }
+        let _ = made.insert(path.clone())
+    }
+    if !made.contains("index.html") {
+        if save(out, "index.html", layout(pages, "", "Docs", index_body(pages), live))? { report.written += 1 }
+        let _ = made.insert("index.html")
+    }
+    report.removed = remove_old(out, made)?
+    report
+}

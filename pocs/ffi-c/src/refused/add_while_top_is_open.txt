@@ -1,0 +1,9 @@
+
+fn wrong() needs { words.CWords } fails { words.WordsError, std.Malformed } {
+    let counter = words.Counter.open()?
+    defer counter.close()
+    let top = counter.top(3)?
+    defer top.close()
+    counter.add("late")?
+    let _ = top.ranked()?
+}

@@ -1,0 +1,5 @@
+
+fn wrong() needs { words.CWords } fails { words.WordsError } {
+    let counter = words.Counter.open()?
+    counter.add("a")?
+}

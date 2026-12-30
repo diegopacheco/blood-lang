@@ -1,0 +1,31 @@
+namespace live_docs
+
+const STYLE: str = r#"
+:root { --ink: #1f2328; --soft: #5b6470; --line: #dfe3e8; --side: #f6f7f9; --accent: #b3122a; }
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; color: var(--ink); background: white; font: 16px/1.65 system-ui, sans-serif; }
+nav { padding: 28px 16px; background: var(--side); border-right: 1px solid var(--line); }
+nav ul { list-style: none; margin: 16px 0 0; padding: 0; }
+nav a { display: block; padding: 6px 12px; border-radius: 6px; color: var(--soft); text-decoration: none; overflow-wrap: anywhere; }
+nav a:hover { background: white; color: var(--ink); }
+nav a[aria-current] { background: white; color: var(--accent); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+nav .brand { color: var(--ink); font-size: 18px; font-weight: 700; }
+main { width: 100%; max-width: 860px; padding: 40px 48px 80px; overflow-wrap: break-word; }
+h1, h2, h3 { line-height: 1.25; }
+h1 { margin-top: 0; font-size: 34px; }
+h2 { margin-top: 40px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+main a { color: var(--accent); }
+img { max-width: 100%; }
+code { padding: 2px 5px; border-radius: 4px; background: var(--side); font: 14px/1.5 ui-monospace, Menlo, monospace; }
+pre { padding: 16px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--side); }
+pre code { padding: 0; background: none; }
+table { display: block; overflow-x: auto; border-collapse: collapse; }
+th, td { padding: 8px 14px; border: 1px solid var(--line); text-align: left; }
+th { background: var(--side); }
+blockquote { margin: 0; padding: 2px 18px; border-left: 4px solid var(--line); color: var(--soft); }
+.diagram { margin: 24px 0; padding: 16px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
+.diagram svg { max-width: 100%; height: auto; }
+.broken { margin: 24px 0; padding: 12px 18px; border: 1px solid var(--accent); border-radius: 8px; }
+.broken strong { color: var(--accent); }
+@media (max-width: 760px) { body { display: block; } nav { border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 24px 18px; } }
+"#

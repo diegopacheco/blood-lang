@@ -1,0 +1,72 @@
+namespace live_docs
+
+const DIAGRAM_OPEN: str = "<pre><code class=\"language-mermaid\">"
+const DIAGRAM_CLOSE: str = "</code></pre>"
+const LINK_OPEN: str = "href=\""
+
+pub struct Drawn { html: str, problems: Vec<str> }
+
+pub fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+fn unescape(html: str) -> str {
+    html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+fn position(text: str, wanted: str, from: u64) -> Option<u64> { (try text.find_from(wanted, from)).ok() }
+
+fn describe(problem: mermaid.Error) -> str {
+    match problem {
+        .Empty => "the diagram is empty"
+        .UnsupportedDiagram { header, .. } => "diagram type not supported: $header"
+        .Syntax { line, message, .. } => "line $line: $message"
+        .LimitExceeded { line, .. } => "line $line: the diagram is too large"
+    }
+}
+
+pub fn draw_diagrams(html: str) -> Drawn {
+    let out = ""
+    let problems: Vec<str> = []
+    let at: u64 = 0
+    while position(html, DIAGRAM_OPEN, at) is .Some(open) {
+        let start = open + DIAGRAM_OPEN.len()
+        let .Some(end) = position(html, DIAGRAM_CLOSE, start) else { break }
+        out.push(html[at..open])
+        let source = unescape(html[start..end].clone())
+        try {
+            let svg = mermaid.render_svg_bare(source, mermaid.Style.light())?
+            out.push("<figure class=\"diagram\">$svg</figure>")
+        } catch {
+            problem => {
+                let reason = describe(problem)
+                out.push("<div class=\"broken\"><strong>This diagram has an error</strong><p>${escape(reason)}</p><pre>${escape(source)}</pre></div>")
+                problems.push(reason)
+            }
+        }
+        at = end + DIAGRAM_CLOSE.len()
+    }
+    out.push(html[at..html.len()])
+    Drawn { html: out, problems }
+}
+
+fn page_link(target: str) -> str {
+    let end = position(target, "#", 0) ?? target.len()
+    let path = target[0..end]
+    if path.contains(":") || path.starts_with("//") || !path.ends_with(".md") { return target.clone() }
+    "${path[0..path.len() - 3]}.html${target[end..target.len()]}"
+}
+
+pub fn link_pages(html: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while position(html, LINK_OPEN, at) is .Some(open) {
+        let start = open + LINK_OPEN.len()
+        let .Some(end) = position(html, "\"", start) else { break }
+        out.push(html[at..start])
+        out.push(page_link(html[start..end].clone()))
+        at = end
+    }
+    out.push(html[at..html.len()])
+    out
+}

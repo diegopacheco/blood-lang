@@ -1,0 +1,50 @@
+namespace live_docs
+
+const USAGE: str = "usage: cli.sh build DOCS SITE
+       cli.sh watch DOCS SITE
+  build turns the Markdown files of DOCS into a site in SITE
+  watch does the same, then again after every save, and open pages reload"
+
+@derive(Copy)
+pub struct Usage {}
+
+@derive(Copy)
+pub struct NotAFolder {}
+
+@derive(Copy)
+pub struct SiteInsideDocs {}
+
+fn resolve_new(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return std.sys.Fs.resolve(path)? }
+    let parent = (try std.path.parent(path)).ok() ?? "."
+    let above = resolve_new(if parent.is_empty() { "." } else { parent })?
+    std.path.join(above, std.path.relative(parent, path))
+}
+
+pub fn check_folders(dir: str, out: str) needs { std.sys.Fs } fails { std.sys.IoError, NotAFolder, SiteInsideDocs } {
+    if !std.sys.Fs.exists(dir)? || std.sys.Fs.stat(dir)?.kind != .Dir { fail NotAFolder {} }
+    let docs = std.sys.Fs.resolve(dir)?
+    let site = resolve_new(std.path.normalize(out))?
+    if site == docs || site.starts_with("$docs/") { fail SiteInsideDocs {} }
+}
+
+fn run(args: Vec<str>)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, Usage, NotAFolder, SiteInsideDocs } {
+    if args.contains("--help") { return std.sys.Stdio.write_out("$USAGE\n")? }
+    if args.len() != 3 { fail Usage {} }
+    match args[0] {
+        "build" => { check_folders(args[1], args[2])?; build_and_show(args[1], args[2], false)? }
+        "watch" => { check_folders(args[1], args[2])?; watch_docs(args[1], args[2])? }
+        _ => fail Usage {}
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try { provide { std.os.Libc } { run(std.os.args())? }; 0 } catch {
+        Usage {} => { std.sys.Stdio.eprintln(USAGE); 2 }
+        NotAFolder {} => { std.sys.Stdio.eprintln("error: DOCS is not a folder"); 1 }
+        SiteInsideDocs {} => { std.sys.Stdio.eprintln("error: SITE must be outside DOCS"); 1 }
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: a file could not be read or written"); 1 }
+    }
+}

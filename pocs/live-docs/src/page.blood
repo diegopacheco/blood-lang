@@ -1,0 +1,87 @@
+namespace live_docs
+
+const RELOAD: str = r#"<script>
+let version = null
+function liveDocs(now) {
+  if (version !== null && version !== now) location.reload()
+  version = now
+}
+function check() {
+  const script = document.createElement("script")
+  script.src = root + ".live-docs.js?" + Date.now()
+  script.onload = script.onerror = () => script.remove()
+  document.head.append(script)
+}
+check()
+setInterval(check, 500)
+</script>"#
+
+pub struct Page { path: str, title: str, text: str }
+
+pub fn title_of(path: str, text: str) -> str {
+    let title = ""
+    md.parse_events(text, .Gfm) { batch, _ =>
+        for event in batch.events {
+            if title.is_empty() && event is .Heading { text: span, .. } {
+                title = (try std.text.from_utf8_slice(span.slice(batch.text))).ok() ?? ""
+            }
+        }
+    }
+    if title.is_empty() { path[0..path.len() - 3].clone() } else { title.replace("`", "").replace("*", "") }
+}
+
+pub fn output_of(path: str) -> str { "${path[0..path.len() - 3]}.html" }
+
+fn root_of(path: str) -> str {
+    let root = ""
+    for _ in 1..path.split("/").len() { root.push("../") }
+    root
+}
+
+fn url_of(path: str) -> str {
+    let url = ""
+    std.enc.push_percent(mut url, path, .Path)
+    url
+}
+
+fn navigation(pages: Vec<Page>, current: str) -> str {
+    let root = root_of(current)
+    let out = "<nav><a class=\"brand\" href=\"${root}index.html\">Docs</a><ul>"
+    for page in pages {
+        let mark = if page.path == current { " aria-current=\"page\"" } else { "" }
+        out.push("<li><a href=\"$root${escape(url_of(output_of(page.path)))}\"$mark>${escape(page.title)}</a></li>")
+    }
+    out.push("</ul></nav>")
+    out
+}
+
+pub fn layout(pages: Vec<Page>, path: str, title: str, body: str, live: bool) -> str {
+    let root = root_of(path)
+    let script = if live { "<script>const root = \"$root\"</script>$RELOAD" } else { "" }
+    "<!doctype html>
+<html lang=\"en\">
+<head>
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<title>${escape(title)}</title>
+<style>$STYLE</style>
+</head>
+<body>
+${navigation(pages, path)}
+<main>
+$body
+</main>
+$script
+</body>
+</html>
+"
+}
+
+pub fn index_body(pages: Vec<Page>) -> str {
+    let out = "<h1>Docs</h1><ul>"
+    for page in pages {
+        out.push("<li><a href=\"${escape(url_of(output_of(page.path)))}\">${escape(page.title)}</a></li>")
+    }
+    out.push("</ul>")
+    out
+}
