@@ -1,4 +1,4 @@
-<p align="center"><img src="../../assets/blood.svg" alt="Blood" width="320"></p>
+<p align="center"><img src="assets/logo.png" alt="Blood" width="320"></p>
 
 # text-search
 
